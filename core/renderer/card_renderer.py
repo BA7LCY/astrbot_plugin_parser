@@ -133,15 +133,20 @@ class PostCardRenderer:
         self._font: bytes | None = None
         self._fallback_font: bytes | None = None
         self._logos: dict[str, bytes] = {}
+        self._loaded = False
 
     def load_resources(self) -> None:
         """Read the template, font and platform logos for card rendering."""
         load_theme(self.cfg.resource_dir, "card")
-        self._font = self.cfg.font_path.read_bytes()
-        self._fallback_font = load_fallback_font(self.cfg.font_path)
-        self._logos = {
+        font = self.cfg.font_path.read_bytes()
+        fallback = load_fallback_font(self.cfg.font_path)
+        logos = {
             path.stem: path.read_bytes() for path in self.cfg.logo_dir.glob("*.png")
         }
+        self._font = font
+        self._fallback_font = fallback
+        self._logos = logos
+        self._loaded = True
 
     async def render_card(
         self,
@@ -160,7 +165,7 @@ class PostCardRenderer:
             Rendered pages and embedded media, or None on rendering failure.
         """
         try:
-            if self._font is None:
+            if not self._loaded:
                 await asyncio.to_thread(self.load_resources)
             assets = await self._load_assets(post)
             return await asyncio.to_thread(
@@ -500,23 +505,49 @@ class PostCardRenderer:
                 and not following.block
             ):
                 parts = []
+                translated_parts: list[object] = []
+                source_language = ""
+                has_translation = False
                 inline_end = index
                 for part in islice(contents, index, None):
                     if isinstance(part, TextContent):
                         parts.append(part.text)
-                    elif isinstance(part, StickerContent) and not part.block:
-                        if asset := assets.get(part.source):
-                            parts.append(
-                                markup.image(asset.fit((24, 24)), "inline-sticker")
+                        translation = (
+                            translations.get(id(part))
+                            if translation_mode != "original"
+                            else None
+                        )
+                        if translation is not None:
+                            has_translation = True
+                            translated_parts.append(translation.text)
+                            source_language = (
+                                source_language or translation.source_language
                             )
                         else:
-                            parts.append(part.alt)
+                            translated_parts.append(part.text)
+                    elif isinstance(part, StickerContent) and not part.block:
+                        if asset := assets.get(part.source):
+                            sticker = markup.image(
+                                asset.fit((24, 24)), "inline-sticker"
+                            )
+                        else:
+                            sticker = part.alt
+                        parts.append(sticker)
+                        translated_parts.append(sticker)
                     else:
                         break
                     inline_end += 1
                     content_ids.add(id(part))
                 if any(parts):
-                    yield markup.copy_parts(parts)
+                    if has_translation:
+                        yield markup.copy_parts(
+                            parts,
+                            translated_parts,
+                            source_language,
+                            translation_mode,
+                        )
+                    else:
+                        yield markup.copy_parts(parts)
                 continue
             match item:
                 case PostReferenceContent() if include_reference or item.is_embedded:

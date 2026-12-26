@@ -27,6 +27,7 @@ class SearchCandidateRenderer:
         self.cfg = config
         self._font: bytes | None = None
         self._fallback_font: bytes | None = None
+        self._loaded = False
 
     async def render(
         self,
@@ -99,9 +100,12 @@ class SearchCandidateRenderer:
         keyword: str | None = None,
     ) -> bytes:
         template, css = load_theme(self.cfg.resource_dir, "search")
-        if self._font is None:
-            self._font = self.cfg.font_path.read_bytes()
-            self._fallback_font = load_fallback_font(self.cfg.font_path)
+        if not self._loaded:
+            font = self.cfg.font_path.read_bytes()
+            fallback = load_fallback_font(self.cfg.font_path)
+            self._font = font
+            self._fallback_font = fallback
+            self._loaded = True
         resources: dict[str, bytes] = {}
         header = None
         if keyword is not None:

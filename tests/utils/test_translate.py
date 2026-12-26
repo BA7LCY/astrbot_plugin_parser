@@ -127,6 +127,10 @@ def test_needs_translation_skips_chinese_links_and_empty_text():
     assert not TranslationService.needs_translation(
         "今天天气不错 https://example.com @朋友 #日常 123"
     )
+    assert not TranslationService.needs_translation("这是简体中文", "简体中文")
+    assert TranslationService.needs_translation("這是繁體中文", "简体中文")
+    assert TranslationService.needs_translation("这是简体中文", "繁体中文")
+    assert TranslationService.needs_translation("这是简体中文", "粤语")
     assert not TranslationService.needs_translation("")
     assert not TranslationService.needs_translation("   ")
     assert not TranslationService.needs_translation("这是纯中文内容")
@@ -407,6 +411,27 @@ def test_parse_response_strips_language_line_and_rejects_unchanged():
     assert TranslationService._parse_response("Hello", "  ") is None
 
 
+def test_detect_language_avoids_labelling_latin_text_as_english():
+    assert TranslationService._detect_language("Hello world") == "英文"
+    assert TranslationService._detect_language("Bonjour tout le monde") == "法文"
+    assert TranslationService._detect_language("Guten Morgen, wie geht es dir?") == "德文"
+    assert TranslationService._detect_language("Hola, ¿cómo estás?") == "西班牙文"
+    assert TranslationService._detect_language("Merhaba nasıl?") == "土耳其文"
+    assert TranslationService._detect_language("Zxqv plm") == "外文"
+
+
+def test_traditional_and_cantonese_targets_allow_chinese_conversion():
+    prompt = TranslationService._system_prompt("繁体中文")
+    assert "繁体中文" in prompt
+    assert "纯简体中文且没有外文词" not in prompt
+    simplified_prompt = TranslationService._system_prompt("简体中文")
+    assert "纯简体中文且没有外文词" in simplified_prompt
+    assert TranslationService.needs_translation("今天天气不错", "繁体中文")
+    assert TranslationService.needs_translation("今天天气不错", "粤语")
+    assert TranslationService._looks_traditional("這是繁體中文")
+    assert not TranslationService._looks_traditional("这是简体中文")
+
+
 @pytest.mark.asyncio
 async def test_service_close_rejects_later_cache_access(make_parser_config):
     provider = _Provider()
@@ -450,14 +475,17 @@ def test_translate_schema_offers_provider_dropdown_and_broad_languages():
     assert items["target_language"]["type"] == "string"
     assert items["target_language"]["default"] == "简体中文"
     assert options[0] == "简体中文"
-    assert len(options) == len(set(options)) >= 100
+    assert len(options) == len(set(options)) == 137
     labels = items["target_language"]["labels"]
     assert len(labels) == len(options)
-    for language in ("英语", "日语", "韩语", "法语", "德语", "西班牙语", "俄语", "阿拉伯语"):
-        assert language in options
-    for label in ("英语 (English)", "日语 (日本語)", "韩语 (한국어)", "俄语 (Русский)", "阿拉伯语 (العربية)"):
-        assert label in labels
-    assert all("(" in label and ")" in label for label in labels)
+    for option, label in zip(options, labels, strict=True):
+        assert label.startswith(f"{option} (")
+        assert label.endswith(")")
+    assert labels[options.index("英语")] == "英语 (English)"
+    assert labels[options.index("日语")] == "日语 (日本語)"
+    assert labels[options.index("韩语")] == "韩语 (한국어)"
+    assert labels[options.index("俄语")] == "俄语 (Русский)"
+    assert labels[options.index("阿拉伯语")] == "阿拉伯语 (العربية)"
     assert not items["card_auto"]["default"]
     assert not items["web_on_demand"]["default"]
 

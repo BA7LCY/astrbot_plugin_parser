@@ -799,3 +799,39 @@ async def test_card_bilingual_shows_translation_above_divider_and_original(
         < markup.index("Original body")
     )
     assert "border-left" not in markup
+
+
+@pytest.mark.asyncio
+async def test_card_translates_text_grouped_with_inline_sticker(
+    make_parser_config, plugin_dir: Path, tmp_path: Path, monkeypatch
+):
+    config = make_parser_config("x")
+    config.font_path = plugin_dir / "resources" / "HYSongYunLangHeiW-1.ttf"
+    config.logo_dir = plugin_dir / "views" / "parser" / "logos"
+    renderer = PostCardRenderer(config, ParserService(config))
+    renderer.load_resources()
+    sticker_path = tmp_path / "sticker.png"
+    with Image.new("RGB", (24, 24), (200, 25, 75)) as sticker:
+        sticker.save(sticker_path)
+    before = TextContent("Hello ")
+    sticker = StickerContent(MediaSource.from_path(sticker_path), "[wave]")
+    after = TextContent("world")
+    post = Post(Platform("x", "X"), contents=[before, sticker, after])
+    translations = {
+        id(before): Translation("你好 ", source_language="英文", language_code="en"),
+        id(after): Translation("世界", source_language="英文", language_code="en"),
+    }
+    markups = []
+    monkeypatch.setattr(
+        blitz_py,
+        "render_png",
+        lambda markup, **options: (markups.append(markup), b"png")[1],
+    )
+    rendered = await renderer.render_card(post, translations=translations)
+    assert rendered is not None
+    markup = "".join(markups)
+    assert "【译自英文】" in markup
+    assert "你好 " in markup and "世界" in markup
+    assert "【原文】" in markup
+    assert "Hello " in markup and "world" in markup
+    assert "inline-sticker" in markup

@@ -1530,3 +1530,31 @@ async def test_web_translate_guards_disabled_owner_and_unregistered_text(
     with bind_request({"id": "enabled", "keys": [other_key]}, username="owner"):
         assert (await controller.translate()).status_code == 400
     assert provider.calls == []
+
+
+@pytest.mark.asyncio
+async def test_web_registers_chinese_text_for_non_chinese_target(
+    controller, monkeypatch
+):
+    controller.config.translate.enable = True
+    controller.config.translate.web_on_demand = True
+    controller.config.translate.target_language = "英语"
+    provider = _TranslationProvider("【语言：中文】\nHello world")
+    monkeypatch.setattr(
+        controller.service.translator,
+        "_get_provider",
+        AsyncMock(return_value=provider),
+    )
+    post = Post(Platform("x", "X"), contents=[TextContent("这是中文内容")])
+    monkeypatch.setattr(controller.service, "parse_url", AsyncMock(return_value=post))
+    job = ParseJob(owner="owner")
+    controller.jobs["post"] = job
+    await controller._parse_job(job, "video URL")
+    key = job.items[0].fields["translation_key"]
+    assert isinstance(key, str) and key
+
+    with bind_request({"id": "post", "keys": [key]}, username="owner"):
+        response = await controller.translate()
+    assert response.status_code == 200
+    entry = json.loads(bytes(response.body))["translations"][key]
+    assert entry["text"] == "Hello world"

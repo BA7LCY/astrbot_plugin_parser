@@ -815,7 +815,9 @@ class WebController:
     ) -> str | None:
         """Register parsed text that the view may translate on demand."""
         translator = self.service.translator
-        if not translator.web_enabled or not translator.needs_translation(text):
+        if not translator.web_enabled or not translator.needs_translation(
+            text, translator.target_language
+        ):
             return None
         prefix = "md:" if markdown else "txt:"
         digest = hashlib.sha256((prefix + text).encode("utf-8")).hexdigest()[:24]

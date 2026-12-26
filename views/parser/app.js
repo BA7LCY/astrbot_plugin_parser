@@ -36,6 +36,7 @@ let resultData;
 let media = [];
 let onDemandTranslation = false;
 const translationCache = new Map();
+const TRANSLATION_BATCH_SIZE = 64;
 const mediaUpdates = [];
 let previewItems = [];
 let previewPosition = 0;
@@ -174,7 +175,11 @@ function renderArticle(html) {
 }
 
 function translationLabel(translation) {
-  let language = translation.source_language || "";
+  const sourceLanguage = translation.source_language || "";
+  if (sourceLanguage === "中文" || sourceLanguage === "汉文") {
+    return `【${t("mixedTranslation")}】`;
+  }
+  let language = sourceLanguage;
   if (translation.language_code && typeof Intl.DisplayNames === "function") {
     try {
       const name = new Intl.DisplayNames([locale], { type: "language" }).of(translation.language_code);
@@ -183,7 +188,6 @@ function translationLabel(translation) {
       // Keep the server-provided language label.
     }
   }
-  if (language === "中文" || language === "汉文") return `【${t("mixedTranslation")}】`;
   return language
     ? `【${t("translatedFrom").replace("{language}", language)}】`
     : `【${t("translated")}】`;
@@ -212,9 +216,13 @@ async function loadTranslations(keys) {
   if (missing.length) {
     const job = currentJob;
     if (!job) throw new Error("expiredResult");
-    const response = await translateContent(job, missing);
-    for (const [key, value] of Object.entries(response?.translations || {})) {
-      translationCache.set(key, value);
+    for (let start = 0; start < missing.length; start += TRANSLATION_BATCH_SIZE) {
+      const chunk = missing.slice(start, start + TRANSLATION_BATCH_SIZE);
+      const response = await translateContent(job, chunk);
+      if (currentJob !== job) throw new Error("expiredResult");
+      for (const [key, value] of Object.entries(response?.translations || {})) {
+        translationCache.set(key, value);
+      }
     }
   }
   return new Map(
@@ -750,43 +758,51 @@ function renderResult(data, fallbackUrl = "") {
     : [];
   if (translatable.length) {
     const toggle = createTranslationToggle();
+    const blockByKey = new Map();
     let shown = false;
-    let loaded = false;
-    const blocks = [];
+    const loadMissing = async () => {
+      const missing = translatable
+        .filter((entry) => !blockByKey.has(entry.key))
+        .map((entry) => entry.key);
+      const translations = await loadTranslations(missing);
+      for (const entry of translatable) {
+        if (blockByKey.has(entry.key)) continue;
+        const translation = translations.get(entry.key);
+        if (!translation) continue;
+        const container = [...items.children].find(
+          (child) => child.dataset.mediaIndex === String(entry.index),
+        );
+        if (!container) continue;
+        const block = translationBlock(translation, {
+          markdown: entry.markdown,
+          withOriginal: true,
+        });
+        container.insertBefore(block, container.firstChild);
+        blockByKey.set(entry.key, block);
+      }
+    };
     toggle.addEventListener("click", async () => {
-      if (loaded) {
+      if (toggle.disabled) return;
+      if (blockByKey.size === translatable.length) {
         shown = !shown;
-        for (const block of blocks) block.hidden = !shown;
+        for (const block of blockByKey.values()) block.hidden = !shown;
         setToggleLabel(toggle, shown ? "showOriginal" : "translate");
         return;
       }
-      if (toggle.disabled) return;
       toggle.disabled = true;
       setToggleLabel(toggle, "translating");
       try {
-        const translations = await loadTranslations(translatable.map((entry) => entry.key));
-        if (!translations.size) throw new Error("translationFailed");
-        for (const entry of translatable) {
-          const translation = translations.get(entry.key);
-          if (!translation) continue;
-          const container = [...items.children].find(
-            (child) => child.dataset.mediaIndex === String(entry.index),
-          );
-          if (!container) continue;
-          const block = translationBlock(translation, {
-            markdown: entry.markdown,
-            withOriginal: true,
-          });
-          container.insertBefore(block, container.firstChild);
-          blocks.push(block);
-        }
-        if (!blocks.length) throw new Error("translationFailed");
-        loaded = true;
+        await loadMissing();
+        if (!blockByKey.size) throw new Error("translationFailed");
         shown = true;
-        setToggleLabel(toggle, "showOriginal");
+        for (const block of blockByKey.values()) block.hidden = false;
+        if (blockByKey.size === translatable.length) {
+          setToggleLabel(toggle, "showOriginal");
+        } else {
+          notify("translationFailed");
+          setToggleLabel(toggle, "translate");
+        }
       } catch (error) {
-        for (const block of blocks) block.remove();
-        blocks.length = 0;
         if (error?.message === "expiredResult") updateStatus("expiredResult", true);
         else notify("translationFailed");
         setToggleLabel(toggle, "translate");

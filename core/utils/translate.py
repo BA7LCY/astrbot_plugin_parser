@@ -224,9 +224,33 @@ class TranslationService:
     @classmethod
     def _is_chinese_target(cls, target_language: str) -> bool:
         value = target_language.strip().casefold()
-        if value.startswith(("zh", "中文", "汉语", "漢語", "简体", "繁体", "繁體")):
+        if value.startswith(("zh", "中文", "汉语", "漢語", "简体", "繁体", "繁體", "粤语", "粵語")):
             return True
         return "chinese" in value or "中文" in value
+
+    @classmethod
+    def _is_simplified_target(cls, target_language: str) -> bool:
+        """Whether a Chinese target expects Simplified Chinese (no script swap)."""
+        value = target_language.strip().casefold()
+        if any(
+            marker in value
+            for marker in ("繁", "traditional", "cantonese", "粤语", "粵語")
+        ):
+            return False
+        if value in {"zh-tw", "zh-hk", "zh-mo", "zh-hant"}:
+            return False
+        return True
+
+    _TRADITIONAL_HINTS: ClassVar[frozenset[str]] = frozenset(
+        "們這說為時過來對開關國學體點麼樣還進與從沒會發現實應於後動讓給見問"
+        "頭長門間東車馬魚鳥龍書畫話語讀寫聽買賣錢鐘鐵銀銅臺灣號碼機電腦網路"
+        "數據處理計劃專業務員師醫藥鄉鎮縣區產經濟環境衛生運輸軍隊戰爭難題際"
+        "關係認識覺得別標準確"
+    )
+
+    @classmethod
+    def _looks_traditional(cls, text: str) -> bool:
+        return any(ch in cls._TRADITIONAL_HINTS for ch in text)
 
     @classmethod
     def needs_translation(cls, text: str, target_language: str = "") -> bool:
@@ -248,12 +272,41 @@ class TranslationService:
             return False
         target = target_language.strip() or _DEFAULT_TARGET_LANGUAGE
         if cls._is_chinese_target(target):
-            return cls._has_foreign_content(value)
+            if cls._is_simplified_target(target):
+                return cls._has_foreign_content(value) or cls._looks_traditional(value)
+            # Traditional Chinese / Cantonese targets may need to convert pure Chinese.
+            return True
         return True
 
-    @staticmethod
-    def _detect_language(text: str) -> str:
-        """Roughly detect a source language for the \"translated from\" label."""
+    _LATIN_STOPWORDS: ClassVar[dict[str, frozenset[str]]] = {
+        "英文": frozenset({"the", "and", "is", "are", "you", "this", "that", "with", "for", "have", "not", "hello", "world", "what", "how", "from", "your", "was", "were", "will", "has", "but"}),
+        "法文": frozenset({"le", "la", "les", "des", "une", "un", "et", "est", "pour", "pas", "vous", "nous", "avec", "dans", "sur", "bonjour", "merci", "monde", "tout", "qui", "que", "je", "tu", "il", "elle"}),
+        "德文": frozenset({"der", "die", "das", "und", "ist", "nicht", "ich", "du", "wir", "mit", "für", "auf", "ein", "eine", "guten", "morgen", "danke", "wie", "geht", "es", "dir", "sind", "sie"}),
+        "西班牙文": frozenset({"el", "la", "los", "las", "de", "que", "y", "es", "por", "para", "con", "una", "un", "hola", "gracias", "cómo", "estás", "muy", "pero", "del", "este", "esta"}),
+        "葡萄牙文": frozenset({"o", "a", "os", "as", "de", "que", "e", "é", "para", "com", "uma", "um", "olá", "obrigado", "não", "você", "muito", "mas", "do", "da", "este", "esta"}),
+        "意大利文": frozenset({"il", "lo", "la", "gli", "le", "di", "che", "e", "è", "per", "con", "una", "un", "ciao", "grazie", "come", "stai", "molto", "ma", "questo", "questa"}),
+        "荷兰文": frozenset({"de", "het", "een", "en", "is", "van", "voor", "met", "niet", "ik", "je", "dat", "op", "zijn", "hallo", "dank", "hoe", "gaat", "dit", "deze"}),
+        "印尼文": frozenset({"dan", "yang", "di", "ke", "dari", "untuk", "dengan", "tidak", "ini", "itu", "saya", "kamu", "apa", "kabar", "selamat", "pagi", "terima", "kasih", "adalah", "akan"}),
+        "马来文": frozenset({"dan", "yang", "di", "ke", "dari", "untuk", "dengan", "tidak", "ini", "itu", "saya", "awak", "apa", "khabar", "selamat", "pagi", "terima", "kasih", "adalah", "akan"}),
+        "土耳其文": frozenset({"ve", "bir", "bu", "için", "ile", "değil", "ben", "sen", "ne", "nasıl", "merhaba", "teşekkür", "ederim", "çok", "var", "yok", "şu", "ama"}),
+    }
+
+    _LATIN_DIACRITICS: ClassVar[tuple[tuple[str, str], ...]] = (
+        ("越南文", "ăâđêôơưạảấầẩẫậắằẳẵặẹẻẽếềểễệỉịọỏốồổỗộớờởỡợụủứừửữựỳỵỷỹ"),
+        ("波兰文", "ąćęłńśźż"),
+        ("捷克文", "ěřščžů"),
+        ("斯洛伐克文", "ľĺŕô"),
+        ("匈牙利文", "őű"),
+        ("罗马尼亚文", "șț"),
+        ("葡萄牙文", "ãõ"),
+        ("西班牙文", "ñ¿¡"),
+        ("德文", "ß"),
+        ("法文", "œÿ"),
+    )
+
+    @classmethod
+    def _detect_language(cls, text: str) -> str:
+        """Roughly detect a source language for the "translated from" label."""
         if any("\u3040" <= ch <= "\u30ff" for ch in text):
             return "日文"
         if any("\uac00" <= ch <= "\ud7af" for ch in text):
@@ -262,12 +315,30 @@ class TranslationService:
             return "阿拉伯文"
         if any("\u0400" <= ch <= "\u04ff" for ch in text):
             return "俄文"
+        if any("\u0590" <= ch <= "\u05ff" for ch in text):
+            return "希伯来文"
+        if any("\u0370" <= ch <= "\u03ff" for ch in text):
+            return "希腊文"
         if any("\u0e00" <= ch <= "\u0e7f" for ch in text):
             return "泰文"
+        if any("\u0900" <= ch <= "\u097f" for ch in text):
+            return "印地文"
         if any("\u4e00" <= ch <= "\u9fff" for ch in text):
             return "中文"
-        if any("a" <= ch.lower() <= "z" for ch in text):
-            return "英文"
+        lowered = text.casefold()
+        for language, chars in cls._LATIN_DIACRITICS:
+            if any(ch in lowered for ch in chars):
+                return language
+        words = re.findall(r"[a-zà-ÿœæøß]+", lowered)
+        if words:
+            scores = {
+                language: sum(word in stopwords for word in words)
+                for language, stopwords in cls._LATIN_STOPWORDS.items()
+            }
+            best = max(scores, key=scores.__getitem__)
+            if scores[best] > 0:
+                return best
+            return "外文"
         return "外文"
 
     @classmethod
@@ -323,7 +394,11 @@ class TranslationService:
                 "6. 第一行只输出原文语言的中文名称，格式严格为【语言：xxx】，"
                 "例如【语言：英文】或【语言：日文】，不要写其它内容；"
                 "从第二行开始只输出译文本身，不要加引号、前缀或说明。\n"
-                "7. 如果原文已经是纯中文且没有外文词，译文部分原样返回。"
+                + (
+                    "7. 如果原文已经是纯简体中文且没有外文词，译文部分原样返回。"
+                    if cls._is_simplified_target(target_language)
+                    else "7. 如果原文已经是目标语言，译文部分原样返回。"
+                )
             )
         return (
             f"你是一名翻译器。请把用户消息中的内容完整翻译成{target_language}。\n"
@@ -472,11 +547,12 @@ class TranslationService:
 
         async def load() -> Translation | None:
             try:
-                async with asyncio.timeout(self.timeout):
-                    response = await provider.text_chat(
-                        prompt=text,
-                        system_prompt=self._system_prompt(target),
-                    )
+                async with self._slots:
+                    async with asyncio.timeout(self.timeout):
+                        response = await provider.text_chat(
+                            prompt=text,
+                            system_prompt=self._system_prompt(target),
+                        )
             except TimeoutError:
                 logger.debug("Translation request timed out; keeping original text")
                 return None
@@ -515,8 +591,7 @@ class TranslationService:
             return {}
 
         async def run(key: Hashable, text: str) -> tuple[Hashable, Translation | None]:
-            async with self._slots:
-                return key, await self.translate_text(text, target_language=target)
+            return key, await self.translate_text(text, target_language=target)
 
         tasks = [
             asyncio.ensure_future(run(key, text)) for key, text in pending

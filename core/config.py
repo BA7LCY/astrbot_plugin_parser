@@ -233,6 +233,16 @@ class TranslateConfig(ConfigNode):
     web_on_demand: bool
 
 
+_DEFAULT_TRANSLATE_CONFIG: dict[str, Any] = {
+    "enable": False,
+    "provider_id": "",
+    "target_language": "简体中文",
+    "card_auto": False,
+    "card_mode": "bilingual",
+    "web_on_demand": False,
+}
+
+
 class PluginConfig(ConfigNode):
     rules: ParseRules
     collection: CollectionConfig
@@ -246,6 +256,8 @@ class PluginConfig(ConfigNode):
 
     def __init__(self, config: AstrBotConfig, context: Context):
         super().__init__(config)
+        if not isinstance(config.get("translate"), MutableMapping):
+            config["translate"] = dict(_DEFAULT_TRANSLATE_CONFIG)
         self.context = context
         self.admins_id = self.context.get_config().get("admins_id", [])
 
