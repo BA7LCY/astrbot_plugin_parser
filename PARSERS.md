@@ -325,7 +325,9 @@ YouTube 视频链接由 yt-dlp 解析。结果保留视频、封面、时长及�
 
 默认使用插件配置的代理访问公开主题。通过 topics API 读取内容，将已渲染的 HTML 转成 Markdown，并保留 HTTP(S) 链接。响应缺少可用 HTML 时保留纯文本正文。
 
-实现见 [v2ex.py](core/parsers/v2ex.py)。测试见 [解析](tests/parsers/test_v2ex.py)。
+关键词搜索通过 SoV2EX 社区索引的公开搜索接口读取公开主题，免登录，每页最多 50 条。候选提供标题、作者、摘要（最多 200 字符）、发布时间和回复数，选中后按主题链接解析；搜索不额外请求主题正文。
+
+实现见 [v2ex.py](core/parsers/v2ex.py)。测试见 [解析](tests/parsers/test_v2ex.py)、[搜索](tests/parsers/test_v2ex_search.py)。
 
 ## Steam
 
