@@ -15,7 +15,7 @@ from ..models import MediaSource, Post
 from ..utils.counts import format_compact_count
 from ..utils.time import format_duration
 from .images import read_image
-from .theme import load_theme
+from .theme import load_fallback_font, load_theme
 
 
 class SearchCandidateRenderer:
@@ -26,6 +26,8 @@ class SearchCandidateRenderer:
     def __init__(self, config: PluginConfig) -> None:
         self.cfg = config
         self._font: bytes | None = None
+        self._fallback_font: bytes | None = None
+        self._loaded = False
 
     async def render(
         self,
@@ -98,8 +100,12 @@ class SearchCandidateRenderer:
         keyword: str | None = None,
     ) -> bytes:
         template, css = load_theme(self.cfg.resource_dir, "search")
-        if self._font is None:
-            self._font = self.cfg.font_path.read_bytes()
+        if not self._loaded:
+            font = self.cfg.font_path.read_bytes()
+            fallback = load_fallback_font(self.cfg.font_path)
+            self._font = font
+            self._fallback_font = fallback
+            self._loaded = True
         resources: dict[str, bytes] = {}
         header = None
         if keyword is not None:
@@ -187,8 +193,11 @@ class SearchCandidateRenderer:
             "header": header,
         }
         document = template.render(context)
+        fonts = [self._font]
+        if self._fallback_font:
+            fonts.append(self._fallback_font)
         options = {
-            "fonts": [self._font],
+            "fonts": fonts,
             "default_font_family": "HYSongYunLangHeiW",
             "resources": resources,
             "css": css,

@@ -3,7 +3,7 @@
 import asyncio
 import re
 from collections import deque
-from collections.abc import Iterable, Iterator
+from collections.abc import Iterable, Iterator, Mapping
 from contextlib import aclosing
 from dataclasses import dataclass, replace
 from datetime import datetime
@@ -35,6 +35,7 @@ from ..models import (
     PostReferenceContent,
     StickerContent,
     TextContent,
+    Translation,
     VideoContent,
 )
 from ..utils.chat import (
@@ -48,7 +49,7 @@ from ..utils.gallery import iter_content_items
 from ..utils.markdown import render_markdown
 from ..utils.time import format_duration, format_friendly_time
 from .images import RenderImage, read_image
-from .theme import load_theme
+from .theme import load_fallback_font, load_theme
 
 if TYPE_CHECKING:
     from ..service import ParserService
@@ -130,30 +131,46 @@ class PostCardRenderer:
         self.cfg = config
         self._service = service
         self._font: bytes | None = None
+        self._fallback_font: bytes | None = None
         self._logos: dict[str, bytes] = {}
+        self._loaded = False
 
     def load_resources(self) -> None:
         """Read the template, font and platform logos for card rendering."""
         load_theme(self.cfg.resource_dir, "card")
-        self._font = self.cfg.font_path.read_bytes()
-        self._logos = {
+        font = self.cfg.font_path.read_bytes()
+        fallback = load_fallback_font(self.cfg.font_path)
+        logos = {
             path.stem: path.read_bytes() for path in self.cfg.logo_dir.glob("*.png")
         }
+        self._font = font
+        self._fallback_font = fallback
+        self._logos = logos
+        self._loaded = True
 
-    async def render_card(self, post: Post) -> RenderedCard | None:
+    async def render_card(
+        self,
+        post: Post,
+        *,
+        translations: Mapping[int, Translation] | None = None,
+    ) -> RenderedCard | None:
         """Render a post in reading order and return every page.
 
         Args:
             post: Parsed post and its ordered content.
+            translations: Display translations keyed by the ``id()`` of the
+                original text component or comment. Originals stay untouched.
 
         Returns:
             Rendered pages and embedded media, or None on rendering failure.
         """
         try:
-            if self._font is None:
+            if not self._loaded:
                 await asyncio.to_thread(self.load_resources)
             assets = await self._load_assets(post)
-            return await asyncio.to_thread(self._render, post, assets)
+            return await asyncio.to_thread(
+                self._render, post, assets, dict(translations or {})
+            )
         except Exception:
             logger.exception(f"Failed to render card for {post.platform.name}")
             return None
@@ -242,6 +259,7 @@ class PostCardRenderer:
         self,
         post: Post,
         assets: dict[MediaSource, _Asset],
+        translations: dict[int, Translation] | None = None,
     ) -> RenderedCard:
         template, css = load_theme(self.cfg.resource_dir, "card")
         # Jinja adds the exported macros as attributes at runtime.
@@ -249,6 +267,7 @@ class PostCardRenderer:
         resources = {asset.key: asset.image.data for asset in assets.values()}
         images: set[MediaSource] = set()
         content_ids: set[int] = set()
+        translation_map = dict(translations or {})
         blocks = list(
             self._post_blocks(
                 replace(post, comments=[]),
@@ -257,14 +276,25 @@ class PostCardRenderer:
                 images,
                 content_ids,
                 markup,
+                translations=translation_map,
             )
         )
-        comments = list(self._comment_blocks(post, assets, markup))
+        comments = list(
+            self._comment_blocks(
+                post,
+                assets,
+                markup,
+                translations=translation_map,
+            )
+        )
 
         assert self._font is not None
+        fonts = [self._font]
+        if self._fallback_font:
+            fonts.append(self._fallback_font)
         options = {
             "width": self.DEFAULT_CARD_WIDTH,
-            "fonts": [self._font],
+            "fonts": fonts,
             "default_font_family": "HYSongYunLangHeiW",
             "resources": resources,
             "css": css,
@@ -275,26 +305,47 @@ class PostCardRenderer:
         combined = [*blocks, *comments]
         if combined:
             layout = blitz_py.Template(
-                self._page_html(combined, markup), height=1, **options
+                self._page_html(combined, markup, translation_map),
+                height=1,
+                **options,
             )
             _, _, _, height = layout.get_box("page")
             del layout
             if height <= height_limit:
                 pages.append(combined)
             elif blocks and comments:
-                pages = self._paginate(blocks, markup, options, height_limit)
-                split_comments = self._paginate(comments, markup, options, height_limit)
+                pages = self._paginate(
+                    blocks,
+                    markup,
+                    options,
+                    height_limit,
+                    translations=translation_map,
+                )
+                split_comments = self._paginate(
+                    comments,
+                    markup,
+                    options,
+                    height_limit,
+                    translations=translation_map,
+                )
                 comment_pages = len(split_comments)
                 pages.extend(split_comments)
             else:
                 pages = self._paginate(
-                    blocks or comments, markup, options, height_limit
+                    blocks or comments,
+                    markup,
+                    options,
+                    height_limit,
+                    translations=translation_map,
                 )
 
         paths: list[Path] = []
         try:
             for page in pages:
-                data = blitz_py.render_png(self._page_html(page, markup), **options)
+                data = blitz_py.render_png(
+                    self._page_html(page, markup, translation_map),
+                    **options,
+                )
                 path = self.cfg.temp_dir / f"card_{uuid4().hex}.png"
                 paths.append(path)
                 path.write_bytes(data)
@@ -316,6 +367,8 @@ class PostCardRenderer:
         markup: Any,
         options: dict[str, Any],
         height_limit: int,
+        *,
+        translations: Mapping[int, Translation],
     ) -> list[list[_Block]]:
         pages: list[list[_Block]] = []
         pending = deque(blocks)
@@ -323,7 +376,9 @@ class PostCardRenderer:
         while pending:
             batch = list(islice(pending, 16))
             layout = blitz_py.Template(
-                self._page_html([*page, *batch], markup), height=height_limit, **options
+                self._page_html([*page, *batch], markup, translations),
+                height=height_limit,
+                **options,
             )
             boxes = layout.boxes()
             del layout
@@ -339,7 +394,7 @@ class PostCardRenderer:
             if page:
                 pages.append(page)
                 page = []
-            elif split := self._split_block(pending.popleft()):
+            elif split := self._split_block(pending.popleft(), translations):
                 pending.extendleft(reversed(split))
             else:
                 pages.append(batch[:1])
@@ -357,7 +412,9 @@ class PostCardRenderer:
         markup: Any,
         *,
         include_reference: bool = True,
+        translations: Mapping[int, Translation] | None = None,
     ) -> Iterator[_Block]:
+        translations = translations or {}
         author = post.author
         avatar = assets.get(author.avatar) if author and author.avatar else None
         logo_key = ""
@@ -378,9 +435,6 @@ class PostCardRenderer:
                 published_at,
                 logo_key,
             )
-        if post.title:
-            yield markup.title(post.title)
-
         contents = [
             entry
             for item in post.contents or ()
@@ -390,6 +444,19 @@ class PostCardRenderer:
                 else (item,)
             )
         ]
+        if post.title:
+            title_translation = None
+            if (
+                len(contents) == 1
+                and isinstance(item := contents[0], TextContent)
+                and not item.markdown
+                and item.text.strip() == post.title.strip()
+            ):
+                title_translation = translations.get(id(item))
+            if title_translation is not None:
+                yield markup.title(title_translation.text)
+            else:
+                yield markup.title(post.title)
         body = [item for item in contents if not isinstance(item, PostReferenceContent)]
         standalone_video = (
             len(body) == 1
@@ -429,14 +496,18 @@ class PostCardRenderer:
                 inline_end = index
                 for part in islice(contents, index, None):
                     if isinstance(part, TextContent):
-                        parts.append(part.text)
+                        translation = translations.get(id(part))
+                        parts.append(
+                            translation.text if translation is not None else part.text
+                        )
                     elif isinstance(part, StickerContent) and not part.block:
                         if asset := assets.get(part.source):
-                            parts.append(
-                                markup.image(asset.fit((24, 24)), "inline-sticker")
+                            sticker = markup.image(
+                                asset.fit((24, 24)), "inline-sticker"
                             )
                         else:
-                            parts.append(part.alt)
+                            sticker = part.alt
+                        parts.append(sticker)
                     else:
                         break
                     inline_end += 1
@@ -456,6 +527,7 @@ class PostCardRenderer:
                         content_ids,
                         markup,
                         include_reference=include_reference and item.is_embedded,
+                        translations=translations,
                     )
                     yield _ReferenceBlock(reference, next(children, Markup()))
                     for child in children:
@@ -464,6 +536,9 @@ class PostCardRenderer:
                     MarkdownContent(text=markdown) | TextContent(markdown=markdown)
                 ) if markdown:
                     content_ids.add(id(item))
+                    translation = translations.get(id(item))
+                    if translation is not None:
+                        markdown = translation.text
                     for html in render_markdown(markdown):
                         yield markup.markdown(Markup(html))
                 case TextContent(text=text) if text.strip():
@@ -609,19 +684,42 @@ class PostCardRenderer:
             ]
             view_label = "播放量" if standalone_video else "浏览量"
             yield markup.post_stats(views, interactions, view_label, device)
-        yield from self._comment_blocks(post, assets, markup)
+        yield from self._comment_blocks(
+            post,
+            assets,
+            markup,
+            translations=translations,
+        )
 
     def _comment_blocks(
-        self, post: Post, assets: dict[MediaSource, _Asset], markup: Any
+        self,
+        post: Post,
+        assets: dict[MediaSource, _Asset],
+        markup: Any,
+        *,
+        translations: Mapping[int, Translation] | None = None,
     ) -> Iterator[Markup]:
         if not post.comments:
             return
         total = str(post.comment_count) if post.comment_count is not None else ""
         yield markup.comment_heading(total)
+        translations = translations or {}
         for index, comment in enumerate(post.comments):
-            yield self._comment(comment, assets, markup, separated=index > 0)
+            yield self._comment(
+                comment,
+                assets,
+                markup,
+                separated=index > 0,
+                translations=translations,
+            )
             for reply in comment.replies:
-                yield self._comment(reply, assets, markup, parent=comment)
+                yield self._comment(
+                    reply,
+                    assets,
+                    markup,
+                    parent=comment,
+                    translations=translations,
+                )
 
     def _comment(
         self,
@@ -631,9 +729,12 @@ class PostCardRenderer:
         *,
         parent: Comment | None = None,
         separated: bool = False,
+        translations: Mapping[int, Translation] | None = None,
     ) -> Markup:
+        translation = (translations or {}).get(id(comment))
         avatar = assets.get(comment.avatar) if comment.avatar else None
         blocks = []
+        translation_index = None
         for is_gallery, group in groupby(
             iter_content_items(comment.contents),
             key=lambda part: isinstance(part, ImageContent),
@@ -653,9 +754,12 @@ class PostCardRenderer:
                     )
                 continue
             body = []
+            has_text = False
             for part in group:
                 if isinstance(part, TextContent) and part.text:
-                    body.append(part.text)
+                    has_text = True
+                    if translation is None:
+                        body.append(part.text)
                 elif isinstance(part, StickerContent):
                     if asset := assets.get(part.source):
                         size = (160, 160) if part.block else (24, 24)
@@ -663,8 +767,14 @@ class PostCardRenderer:
                         body.append(markup.image(asset.fit(size), style))
                     elif part.alt:
                         body.append(part.alt)
+            if translation is not None and has_text and translation_index is None:
+                translation_index = len(blocks)
             if body:
                 blocks.append(markup.comment_body(body))
+        if translation is not None:
+            blocks.insert(
+                translation_index or 0, markup.comment_body([translation.text])
+            )
         location = re.sub(
             r"^IP\s*属地\s*[:：]\s*", "", comment.location.strip(), flags=re.I
         )
@@ -696,7 +806,14 @@ class PostCardRenderer:
             separated,
         )
 
-    def _page_html(self, blocks: list[_Block], markup: Any) -> Markup:
+    def _page_html(
+        self,
+        blocks: list[_Block],
+        markup: Any,
+        translations: Mapping[int, Translation] | None = None,
+    ) -> Markup:
+        translations = translations or {}
+
         def render(entries: Iterable[tuple[int, _Block]]) -> Iterator[Markup]:
             for reference, group in groupby(
                 entries,
@@ -709,7 +826,10 @@ class PostCardRenderer:
                 if reference is None:
                     for index, block in group:
                         assert not isinstance(block, _ReferenceBlock)
-                        yield markup.block(index, self._block_html(block, markup))
+                        yield markup.block(
+                            index,
+                            self._block_html(block, markup, translations),
+                        )
                 else:
                     yield markup.reference(
                         reference.label,
@@ -723,22 +843,30 @@ class PostCardRenderer:
         return markup.page(render(enumerate(blocks)))
 
     @staticmethod
-    def _block_html(block: Markup | TextContent, markup: Any) -> Markup:
+    def _block_html(
+        block: Markup | TextContent,
+        markup: Any,
+        translations: Mapping[int, Translation],
+    ) -> Markup:
         match block:
             case Markup():
                 return block
             case _ImageDescription():
                 return markup.image_description(block.text)
             case TextContent():
-                return markup.copy(
-                    block.text,
-                    isinstance(block, _VideoSummary),
-                    isinstance(block, _VideoAISummary),
-                )
+                summary = isinstance(block, _VideoSummary)
+                ai_summary = isinstance(block, _VideoAISummary)
+                translation = translations.get(id(block))
+                text = translation.text if translation is not None else ""
+                return markup.copy(text or block.text, summary, ai_summary)
 
-    def _split_block(self, block: _Block) -> tuple[_Block, _Block] | None:
+    def _split_block(
+        self,
+        block: _Block,
+        translations: Mapping[int, Translation] | None = None,
+    ) -> tuple[_Block, _Block] | None:
         if isinstance(block, _ReferenceBlock):
-            if split := self._split_block(block.body):
+            if split := self._split_block(block.body, translations):
                 first, second = split
                 return replace(block, body=first), replace(block, body=second)
             return None
@@ -748,4 +876,26 @@ class PostCardRenderer:
         middle = len(text) // 2
         newline = text.rfind("\n", middle // 2, middle)
         cut = newline + 1 if newline >= 0 else middle
-        return replace(block, text=text[:cut]), replace(block, text=text[cut:])
+        first = replace(block, text=text[:cut])
+        second = replace(block, text=text[cut:])
+        if (
+            isinstance(translations, dict)
+            and (translation := translations.get(id(block))) is not None
+        ):
+            translated = translation.text
+            if len(translated) >= 2:
+                tmiddle = min(
+                    len(translated) - 1,
+                    max(1, round(len(translated) * cut / len(text))),
+                )
+                tnewline = translated.rfind("\n", max(0, tmiddle // 2), tmiddle)
+                tcut = tnewline + 1 if tnewline >= 0 else tmiddle
+                head = translated[:tcut].rstrip()
+                tail = translated[tcut:].lstrip()
+                if head:
+                    translations[id(first)] = replace(translation, text=head)
+                if tail:
+                    translations[id(second)] = replace(translation, text=tail)
+            else:
+                translations[id(first)] = translation
+        return first, second
