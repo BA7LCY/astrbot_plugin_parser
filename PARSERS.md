@@ -126,7 +126,9 @@ WebUI 按知乎返回的续页位置加载文章、回答和问题的一级评�
 
 主题首帖、图片和视频。首帖 HTML 转成 Markdown，保留各张图片、各段视频与正文的相对顺序。登录相关逻辑独立放在 `login.py`。
 
-实现见 [tieba/](core/parsers/tieba/)。测试见 [解析](tests/parsers/tieba/test_parser.py)、[登录](tests/parsers/tieba/test_login.py)。
+支持免登录搜索公开帖子。使用 `贴吧搜索 <关键词>` 或在插件 WebUI 选择贴吧，按「搜索请求数量」向接口请求候选并保留返回的整批结果。候选提供标题、摘要、作者、封面、时长、播放量和互动数，选中后按帖子链接解析；解析沿用现有的登录要求。
+
+实现见 [tieba/](core/parsers/tieba/)。测试见 [解析](tests/parsers/tieba/test_parser.py)、[登录](tests/parsers/tieba/test_login.py)、[搜索](tests/parsers/tieba/test_search.py)。
 
 ## 番茄小说
 

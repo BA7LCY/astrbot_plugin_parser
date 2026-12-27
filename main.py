@@ -51,6 +51,7 @@ SEARCH_COMMANDS = {
     "NGA搜索": "nga",
     "米游社搜索": "miyoushe",
     "虎扑搜索": "hupu",
+    "贴吧搜索": "tieba",
     "CSDN搜索": "csdn",
     "豆瓣搜索": "douban",
     "Github搜索": "github",
