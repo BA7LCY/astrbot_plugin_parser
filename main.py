@@ -61,6 +61,7 @@ SEARCH_COMMANDS = {
     "TapTap搜索": "taptap",
     "YouTube搜索": "youtube",
     "V2EX搜索": "v2ex",
+    "今日头条搜索": "toutiao",
 }
 SEARCH_PLATFORM_BY_COMMAND = {
     alias: platform_name

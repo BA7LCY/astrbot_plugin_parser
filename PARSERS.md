@@ -150,7 +150,9 @@ WebUI 通过头条移动网页的公开表情目录将 `[捂脸]` 等评论标�
 
 WebUI 按接口返回的原始条目推进偏移量，接口明示结束或返回空页时停止。
 
-实现见 [toutiao.py](core/parsers/toutiao.py)。测试见 [解析](tests/parsers/test_toutiao.py)。
+支持免登录搜索公开图文文章。使用 `今日头条搜索 <关键词>` 或在插件 WebUI 选择今日头条，按页请求移动搜索页的图文结果并保留返回的整批条目，每页最多 10 条。候选提供标题、摘要、作者、封面、发布时间、阅读量和互动数，选中后按文章链接解析。
+
+实现见 [toutiao.py](core/parsers/toutiao.py)。测试见 [解析](tests/parsers/test_toutiao.py)、[搜索](tests/parsers/test_toutiao_search.py)。
 
 ## 豆瓣
 
