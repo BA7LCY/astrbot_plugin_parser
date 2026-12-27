@@ -4,6 +4,8 @@ import json
 
 import pytest
 from aiohttp import ClientConnectionError
+from yarl import URL
+
 from data.plugins.astrbot_plugin_parser.core.exception import (
     ContentUnavailableError,
     ParseException,
@@ -11,7 +13,6 @@ from data.plugins.astrbot_plugin_parser.core.exception import (
 from data.plugins.astrbot_plugin_parser.core.models import ImageContent, MediaSource
 from data.plugins.astrbot_plugin_parser.core.parsers import TiebaParser
 from data.plugins.astrbot_plugin_parser.tests.parsers.cases import download_calls
-from yarl import URL
 
 SEARCH_URL = "https://tieba.baidu.com/mo/q/search/thread"
 AVATAR_URL = "https://gss0.bdstatic.com/avatar.jpg"

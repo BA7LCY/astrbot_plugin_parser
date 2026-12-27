@@ -231,6 +231,7 @@ async def test_status_handles_text_and_quoted_media(
         "type": "status",
         "id": url.rsplit("/", 1)[-1],
         "text": "Main & text",
+        "lang": "en",
         "likes": 0,
         "bookmarks": 3,
         "retweets": 21,
@@ -244,6 +245,7 @@ async def test_status_handles_text_and_quoted_media(
             "id": "42",
             "url": "https://x.com/original/status/42",
             "text": "Original text",
+            "lang": "en-GB",
             "likes": 32,
             "author": {"screen_name": "original"},
             "created_at": "Thu Dec 07 18:09:33 +0000 2023",
@@ -279,6 +281,7 @@ async def test_status_handles_text_and_quoted_media(
     result = await parser.parse(*parser.search_url(url))
 
     assert body_text(result) == "Main & text"
+    assert result.language_code == "en"
     assert (result.like_count, result.favorite_count, result.share_count) == (0, 3, 21)
     assert result.timestamp == 1142974214
     assert result.author and result.author.name == "Author" and result.author.avatar
@@ -287,6 +290,7 @@ async def test_status_handles_text_and_quoted_media(
         assert isinstance(reference := result.contents[-1], PostReferenceContent)
         original = reference.post
         assert body_text(original) == "Original text"
+        assert original.language_code == "en-GB"
         assert original.like_count == 32
         assert original.share_count is None
         assert original.url == "https://x.com/original/status/42"
@@ -378,10 +382,15 @@ async def test_status_keeps_all_ranked_direct_replies_from_first_response(
             {"code": 200, "status": {"type": "status", "id": "20"}, "replies": [
                 {"type": "status", "id": "21", "text": "Nested reply",
                  "replying_to": {"status": "22"}},
-                {"type": "status", "id": "22", "text": " First reply ",
+                {"type": "status", "id": "22",
+                 "text": " @host @guest First reply @friend https://example.com ",
+                 "raw_text": {"text": "@host @guest First reply @friend https://t.co/link",
+                              "display_text_range": [13, 50]},
+                 "lang": "en",
                  "replying_to": {"status": "20"}, "author": {"screen_name": "alice"},
                  "likes": 12, "replies": 1, "created_timestamp": 1142974215},
-                {"type": "status", "id": "23", "text": "Another reply",
+                {"type": "status", "id": "23", "text": "@host Another reply",
+                 "raw_text": {"text": "@host Another reply", "display_text_range": [0, 19]},
                  "replying_to": {"status": "20"}}
             ]}
             """
@@ -391,8 +400,12 @@ async def test_status_keeps_all_ranked_direct_replies_from_first_response(
     result = await parser.parse(*parser.search_url(url))
 
     comment, second = result.comments
-    assert second.text == "Another reply"
-    assert (comment.author, comment.text) == ("alice", "First reply")
+    assert second.text == "@host Another reply"
+    assert (comment.author, comment.text) == (
+        "alice",
+        "First reply @friend https://example.com",
+    )
+    assert comment.language_code == "en"
     assert (comment.like_count, comment.reply_count, comment.timestamp) == (
         12,
         1,

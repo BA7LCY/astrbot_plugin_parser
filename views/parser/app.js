@@ -1,4 +1,4 @@
-import { downloadMedia, getComments, getResult, getSearchThumbnail, searchMedia, startParse } from "./api.js";
+import { downloadMedia, getComments, getResult, getSearchThumbnail, searchMedia, startParse, translateContent } from "./api.js";
 import { renderGallery } from "./gallery.js";
 import { setIcon } from "./icons.js";
 import { setupPlatformManagement } from "./platforms.js";
@@ -34,6 +34,10 @@ let isComposing = false;
 let inputText = "";
 let resultData;
 let media = [];
+let onDemandTranslation = false;
+const translationCache = new Map();
+const translatedViews = new WeakSet();
+const TRANSLATION_BATCH_SIZE = 64;
 const mediaUpdates = [];
 let previewItems = [];
 let previewPosition = 0;
@@ -169,6 +173,144 @@ function renderArticle(html) {
     }
   }
   return article;
+}
+
+function translationBlock(translation, { markdown = false, className = "" } = {}) {
+  const block = makeElement("div", className ? `translation ${className}` : "translation");
+  if (markdown && translation.html) {
+    block.append(renderArticle(translation.html));
+  } else {
+    block.append(makeElement("div", "copy", translation.text));
+  }
+  return block;
+}
+
+async function loadTranslations(keys, comments = false) {
+  const missing = [...new Set(keys)].filter((key) => key && !translationCache.has(key));
+  if (missing.length) {
+    const job = currentJob;
+    if (!job) throw new Error("expiredResult");
+    const batchSize = comments ? missing.length : TRANSLATION_BATCH_SIZE;
+    for (let start = 0; start < missing.length; start += batchSize) {
+      const chunk = missing.slice(start, start + batchSize);
+      try {
+        const response = await translateContent(job, chunk, comments);
+        if (currentJob !== job) throw new Error("expiredResult");
+        for (const [key, value] of Object.entries(response?.translations || {})) {
+          translationCache.set(key, value);
+        }
+        if (response?.too_large) return true;
+      } catch (error) {
+        if (currentJob !== job || error?.message === "expiredResult") throw error;
+        // Keep completed chunks available when a later request fails.
+        break;
+      }
+    }
+  }
+  return false;
+}
+
+function createTranslationButton(view, entries, onToggle) {
+  const button = makeElement("button", "translation-toggle");
+  button.type = "button";
+  const keys = entries.map((entry) => entry.key);
+  const setView = (translated) => {
+    for (const entry of entries) {
+      const translation = translationCache.get(entry.key);
+      if (translation) entry.render(translated ? translation : null);
+    }
+    if (translated) translatedViews.add(view);
+    else translatedViews.delete(view);
+    button.textContent = t(translated
+      ? "showOriginal"
+      : keys.some((key) => translationCache.has(key)) ? "showTranslation" : "translate");
+  };
+  setView(translatedViews.has(view));
+  button.addEventListener("click", async () => {
+    if (button.disabled) return;
+    if (translatedViews.has(view)) {
+      setView(false);
+      onToggle?.();
+      return;
+    }
+    if (keys.every((key) => translationCache.has(key))) {
+      setView(true);
+      onToggle?.();
+      return;
+    }
+    const job = currentJob;
+    button.disabled = true;
+    button.setAttribute("aria-busy", "true");
+    button.setAttribute("aria-label", t("translating"));
+    try {
+      await loadTranslations(keys);
+      if (currentJob !== job) return;
+      setView(keys.some((key) => translationCache.has(key)));
+      onToggle?.();
+      if (keys.some((key) => !translationCache.has(key))) notify("translationFailed");
+    } catch (error) {
+      if (currentJob === job) {
+        if (error?.message === "expiredResult") updateStatus("expiredResult", true);
+        else notify("translationFailed");
+      }
+    } finally {
+      button.removeAttribute("aria-busy");
+      button.removeAttribute("aria-label");
+      button.disabled = false;
+    }
+  });
+  return { button, setView };
+}
+
+function createCommentTranslationGroup() {
+  const button = makeElement("button", "translation-toggle");
+  button.type = "button";
+  const entries = [];
+  let processedCount = 0;
+
+  function update() {
+    button.hidden = !entries.length;
+    const showOriginal = entries.some(({ comment }) => translatedViews.has(comment))
+      && entries.every(({ comment, key }, index) => translatedViews.has(comment)
+        || (index < processedCount && !translationCache.has(key)));
+    const cached = entries.every(({ key }) => translationCache.has(key));
+    button.textContent = t(showOriginal ? "showOriginal" : cached ? "showTranslation" : "translate");
+    return showOriginal;
+  }
+
+  button.addEventListener("click", async () => {
+    if (button.disabled) return;
+    if (update()) {
+      for (const entry of entries) entry.setView(false);
+      update();
+      return;
+    }
+    const job = currentJob;
+    const requested = entries.slice();
+    const keys = requested.map(({ key }) => key);
+    button.disabled = true;
+    button.setAttribute("aria-busy", "true");
+    button.setAttribute("aria-label", t("translating"));
+    try {
+      const tooLarge = await loadTranslations(keys, true);
+      if (currentJob !== job || !button.isConnected) return;
+      if (!tooLarge) processedCount = requested.length;
+      for (const { key, setView } of requested) setView(translationCache.has(key));
+      if (tooLarge) notify("translationBatchTooLarge");
+      else if (keys.some((key) => !translationCache.has(key))) notify("translationFailed");
+    } catch (error) {
+      if (currentJob === job && button.isConnected) {
+        if (error?.message === "expiredResult") updateStatus("expiredResult", true);
+        else notify("translationFailed");
+      }
+    } finally {
+      button.removeAttribute("aria-busy");
+      button.removeAttribute("aria-label");
+      button.disabled = false;
+      update();
+    }
+  });
+  return { button, entries, update };
 }
 
 function mediaDownloadAction(index) {
@@ -307,6 +449,7 @@ function openMediaPreview(indexes, position = 0, { alt, sourceVideo } = {}) {
 
 function renderMedia(index, parent, stickerText = null) {
   const container = makeElement("div", stickerText === null ? "item" : "item comment-sticker-block");
+  container.dataset.mediaIndex = String(index);
   parent.append(container);
   const item = media[index];
   if (item.kind === "gallery") {
@@ -504,7 +647,7 @@ function appendAvatar(parent, index) {
   }
 }
 
-function renderComment(comment, replies = [], parent = null) {
+function renderComment(comment, translationGroup, parent = null) {
   const row = makeElement("li", "comment");
   const avatar = makeElement("span", "comment-avatar");
   avatar.setAttribute("aria-hidden", "true");
@@ -513,6 +656,7 @@ function renderComment(comment, replies = [], parent = null) {
   const content = makeElement("div", "comment-content");
   row.append(avatar, content);
   if (comment.author) content.append(makeElement("strong", "comment-author", comment.author));
+  const bodyStart = content.children.length;
 
   const details = makeElement("div", "comment-details");
   if (comment.pinned) {
@@ -555,6 +699,8 @@ function renderComment(comment, replies = [], parent = null) {
   }
 
   let body = makeElement("div", "copy comment-copy");
+  const translationKey = onDemandTranslation && comment.translation_key;
+  const originalText = [];
   const target = comment.reply_name?.trim();
   const repliesToRoot = comment.reply_id != null && comment.reply_id === parent?.source_id;
   if (target && !repliesToRoot && !comment.contents[0]?.text?.trimStart().startsWith("@" + target)) {
@@ -587,15 +733,36 @@ function renderComment(comment, replies = [], parent = null) {
       body.append(sticker, fallback);
     } else if (Number.isInteger(part.media)) {
       renderMedia(part.media, body, part.layout === "block" ? part.text : null);
+    } else if (translationKey) {
+      const text = makeElement("span", "comment-original-text", part.text);
+      originalText.push(text);
+      body.append(text);
     } else {
       body.append(part.text);
     }
   }
   if (body.childNodes.length) content.append(body);
+  if (translationKey) {
+    let block;
+    const { button, setView } = createTranslationButton(comment, [{
+      key: translationKey,
+      render(translation) {
+        if (translation && !block) {
+          block = translationBlock(translation, { className: "comment-translation" });
+          if (originalText.length) originalText[0].before(block);
+          else content.insertBefore(block, content.children[bodyStart] ?? null);
+        }
+        for (const text of originalText) text.hidden = Boolean(translation);
+        if (block) block.hidden = !translation;
+      },
+    }], translationGroup.update);
+    details.append(button);
+    translationGroup.entries.push({ comment, key: translationKey, setView });
+  }
   if (details.childNodes.length) content.append(details);
-  if (replies.length) {
+  if (comment.replies?.length) {
     const replyList = makeElement("ul", "comments-list comment-replies");
-    replyList.append(...replies);
+    for (const reply of comment.replies) replyList.append(renderComment(reply, translationGroup, comment));
     content.append(replyList);
   }
   return row;
@@ -631,7 +798,6 @@ function renderResult(data, fallbackUrl = "") {
     share.append(button, feedback);
     byline.append(share);
   }
-  if (byline.childNodes.length) heading.append(byline);
 
   panel.append(heading);
   const items = makeElement("div", "items");
@@ -641,6 +807,25 @@ function renderResult(data, fallbackUrl = "") {
   }
   for (const index of data.items) renderMedia(index, items);
   if (items.hasChildNodes()) panel.append(items);
+
+  const translatable = [];
+  if (onDemandTranslation) {
+    for (const container of items.children) {
+      const item = media[container.dataset.mediaIndex];
+      if (!item?.translation_key || !["text", "markdown"].includes(item.kind)) continue;
+      const original = [...container.childNodes];
+      let block;
+      translatable.push({
+        key: item.translation_key,
+        render(translation) {
+          if (translation) block ??= translationBlock(translation, { markdown: item.kind === "markdown" });
+          container.replaceChildren(...(translation ? [block] : original));
+        },
+      });
+    }
+  }
+  if (translatable.length) byline.append(createTranslationButton(data, translatable).button);
+  if (byline.childNodes.length) heading.append(byline);
 
   const stats = makeElement("div", "post-stats");
   const interactions = makeElement("div", "post-interactions");
@@ -681,12 +866,14 @@ function renderResult(data, fallbackUrl = "") {
     const count = makeElement("span", "comment-count");
     if (Number.isInteger(data.comment_count)) count.textContent = data.comment_count.toLocaleString(locale);
     commentHeading.append(count);
+    const translationGroup = createCommentTranslationGroup();
+    commentHeading.append(translationGroup.button);
     const list = makeElement("ul", "comments-list");
     const appendComments = (items) => {
       for (const comment of items) {
-        const replies = (comment.replies ?? []).map((reply) => renderComment(reply, [], comment));
-        list.append(renderComment(comment, replies));
+        list.append(renderComment(comment, translationGroup));
       }
+      translationGroup.update();
     };
     let visible = data.visible_comments ?? (data.comment_preview_limit ?? comments.length);
     appendComments(comments.slice(0, visible));
@@ -716,6 +903,9 @@ function renderResult(data, fallbackUrl = "") {
       try {
         const response = await getComments(job, cursor);
         if (currentJob !== job || data.comment_cursor !== cursor) return;
+        if (typeof response.translation_on_demand === "boolean") {
+          onDemandTranslation = response.translation_on_demand;
+        }
         mergeMedia(response.media);
         added = response.comments;
         comments.push(...added);
@@ -834,6 +1024,8 @@ async function parseInput(text, platform, candidateId) {
   currentJob = undefined;
   resultData = undefined;
   media = [];
+  onDemandTranslation = false;
+  translationCache.clear();
   updateStatus("parsing");
   try {
     const { id } = await startParse({ text: inputText, platform, candidateId });
@@ -841,6 +1033,9 @@ async function parseInput(text, platform, candidateId) {
     while (true) {
       const state = await getResult(id);
       mergeMedia(state.media);
+      if (typeof state.translation_on_demand === "boolean") {
+        onDemandTranslation = state.translation_on_demand;
+      }
       if (state.result && !resultData) {
         resultData = state.result;
         showResult();
