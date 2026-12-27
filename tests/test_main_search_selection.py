@@ -232,6 +232,8 @@ async def test_numbered_selection_expires_without_recalling_menu(chat_search):
         ("贴吧搜索", "tieba"),
         ("YouTube搜索", "youtube"),
         ("youtube搜索", "youtube"),
+        ("V2EX搜索", "v2ex"),
+        ("v2ex搜索", "v2ex"),
     ],
 )
 async def test_search_alias_replaces_the_numbered_selection(

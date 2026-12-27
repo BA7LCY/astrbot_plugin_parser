@@ -60,6 +60,7 @@ SEARCH_COMMANDS = {
     "Steam搜索": "steam",
     "TapTap搜索": "taptap",
     "YouTube搜索": "youtube",
+    "V2EX搜索": "v2ex",
 }
 SEARCH_PLATFORM_BY_COMMAND = {
     alias: platform_name
