@@ -151,6 +151,15 @@ class XParser(BaseParser):
                     continue
             text = reply.get("text")
             text = text.strip() if isinstance(text, str) else ""
+            match reply.get("raw_text"):
+                case {
+                    "text": str(raw),
+                    "display_text_range": [int(start), int(end)],
+                } if 0 < start <= end and start <= len(raw):
+                    # FxTwitter expands URLs in text, so apply only the hidden mention prefix.
+                    prefix = raw[:start].rstrip()
+                    if fullmatch(r"@[A-Za-z0-9_]+(?:\s+@[A-Za-z0-9_]+)*", prefix):
+                        text = sub(rf"^{escape(prefix)}(?=\s|$)\s*", "", text, count=1)
             pictures = tuple(
                 content.source
                 for content in self._parse_media(reply.get("media"))
@@ -166,6 +175,9 @@ class XParser(BaseParser):
                 Comment(
                     source_id=parse_comment_id(reply.get("id")),
                     author=name if isinstance(name, str) else "无用户名",
+                    language_code=lang
+                    if isinstance(lang := reply.get("lang"), str)
+                    else "",
                     contents=(
                         *((TextContent(text),) if text else ()),
                         *(ImageContent(source) for source in pictures),
@@ -219,6 +231,7 @@ class XParser(BaseParser):
         return Post(
             platform=self.platform,
             source_id=post.get("id"),
+            language_code=lang if isinstance(lang := post.get("lang"), str) else "",
             author=author,
             timestamp=timestamp,
             url=url,

@@ -22,6 +22,7 @@ from data.plugins.astrbot_plugin_parser.core.models import (
     PostReferenceContent,
     StickerContent,
     TextContent,
+    Translation,
     VideoContent,
 )
 from data.plugins.astrbot_plugin_parser.core.renderer import PostCardRenderer
@@ -633,3 +634,201 @@ async def test_overheight_card_separates_comments_before_splitting_body(
     assert all("<footer>" not in document for document in documents)
     for index, document in enumerate(documents[1:]):
         assert f"Reader {index}" in document and "Body" not in document
+
+
+def _translation_post():
+    quoted = Post(
+        Platform("x", "X"),
+        contents=[TextContent("Quoted text")],
+    )
+    comment = Comment(
+        "Reader",
+        contents=(TextContent("Comment text"),),
+        replies=(Comment("Reply", contents=(TextContent("Reply text"),)),),
+    )
+    post = Post(
+        Platform("x", "X"),
+        contents=[
+            MarkdownContent("Hello world"),
+            TextContent("Body text"),
+            PostReferenceContent(quoted, relation="quote"),
+        ],
+        comments=[comment],
+    )
+    translations = {
+        id(post.contents[0]): Translation("你好世界", language_code="en"),
+        id(post.contents[1]): Translation("正文", language_code="en"),
+        id(quoted.contents[0]): Translation("引用内容", language_code="en"),
+        id(comment): Translation("评论内容", language_code="en"),
+        id(comment.replies[0]): Translation("回复内容", language_code="en"),
+    }
+    return post, translations
+
+
+@pytest.mark.asyncio
+async def test_card_translation_replaces_each_original_text(
+    make_parser_config, plugin_dir: Path, monkeypatch
+):
+    config = make_parser_config("x")
+    config.font_path = plugin_dir / "resources" / "HYSongYunLangHeiW-1.ttf"
+    config.logo_dir = plugin_dir / "views" / "parser" / "logos"
+    renderer = PostCardRenderer(config, ParserService(config))
+    renderer.load_resources()
+    post, translations = _translation_post()
+    markups = []
+
+    def fake_render(markup, **options):
+        markups.append(markup)
+        return b"png"
+
+    monkeypatch.setattr(blitz_py, "render_png", fake_render)
+    rendered = await renderer.render_card(post, translations=translations)
+    assert rendered is not None
+    markup = "".join(markups)
+
+    assert "译自" not in markup
+    assert "机器翻译" not in markup
+    for original, translated in (
+        ("Hello world", "你好世界"),
+        ("Body text", "正文"),
+        ("Quoted text", "引用内容"),
+        ("Comment text", "评论内容"),
+        ("Reply text", "回复内容"),
+    ):
+        assert translated in markup
+        assert original not in markup
+
+
+@pytest.mark.asyncio
+async def test_card_without_translations_keeps_original_only(
+    make_parser_config, plugin_dir: Path, monkeypatch
+):
+    config = make_parser_config("x")
+    config.font_path = plugin_dir / "resources" / "HYSongYunLangHeiW-1.ttf"
+    config.logo_dir = plugin_dir / "views" / "parser" / "logos"
+    renderer = PostCardRenderer(config, ParserService(config))
+    renderer.load_resources()
+    post, _ = _translation_post()
+    markups = []
+    monkeypatch.setattr(
+        blitz_py,
+        "render_png",
+        lambda markup, **options: (markups.append(markup), b"png")[1],
+    )
+    rendered = await renderer.render_card(post)
+    assert rendered is not None
+    markup = "".join(markups)
+    assert "Hello world" in markup
+    assert "机器翻译" not in markup
+    assert "译自" not in markup
+    assert "你好世界" not in markup
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("language_code", "label"),
+    [
+        ("zh", "含外文 · 已译"),
+        ("zh-Hant-TW", "译自 zh-Hant-TW"),
+        ("und", "译文"),
+    ],
+)
+async def test_card_translation_omits_source_language_label(
+    make_parser_config,
+    plugin_dir: Path,
+    monkeypatch,
+    language_code,
+    label,
+):
+    config = make_parser_config("x")
+    config.font_path = plugin_dir / "resources" / "HYSongYunLangHeiW-1.ttf"
+    config.logo_dir = plugin_dir / "views" / "parser" / "logos"
+    renderer = PostCardRenderer(config, ParserService(config))
+    renderer.load_resources()
+    text = TextContent("今天试用了 Cursor 编辑器")
+    post = Post(Platform("x", "X"), contents=[text])
+    translations = {
+        id(text): Translation(
+            "今天试用了 Cursor（AI 编辑器）",
+            language_code=language_code,
+        )
+    }
+    markups = []
+    monkeypatch.setattr(
+        blitz_py,
+        "render_png",
+        lambda markup, **options: (markups.append(markup), b"png")[1],
+    )
+    rendered = await renderer.render_card(post, translations=translations)
+    assert rendered is not None
+    markup = "".join(markups)
+    assert f"【{label}】" not in markup
+    assert '<div class="copy">今天试用了 Cursor（AI 编辑器）</div>' in markup
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("title", ["", "Original body"])
+async def test_card_displays_translation_for_text_that_matches_title(
+    make_parser_config, plugin_dir: Path, monkeypatch, title
+):
+    config = make_parser_config("x")
+    config.font_path = plugin_dir / "resources" / "HYSongYunLangHeiW-1.ttf"
+    config.logo_dir = plugin_dir / "views" / "parser" / "logos"
+    renderer = PostCardRenderer(config, ParserService(config))
+    renderer.load_resources()
+    text = TextContent("Original body")
+    translation = Translation("译文内容", language_code="en")
+    markups = []
+    monkeypatch.setattr(
+        blitz_py,
+        "render_png",
+        lambda markup, **options: (markups.append(markup), b"png")[1],
+    )
+    rendered = await renderer.render_card(
+        Post(Platform("x", "X"), title=title, contents=[text]),
+        translations={id(text): translation},
+    )
+    assert rendered is not None
+    markup = "".join(markups)
+    assert "Original body" not in markup
+    assert "【译自 en】" not in markup
+    if title:
+        assert "<h1>译文内容</h1>" in markup
+    else:
+        assert '<div class="copy">译文内容</div>' in markup
+    assert "border-left" not in markup
+
+
+@pytest.mark.asyncio
+async def test_card_translates_text_grouped_with_inline_sticker(
+    make_parser_config, plugin_dir: Path, tmp_path: Path, monkeypatch
+):
+    config = make_parser_config("x")
+    config.font_path = plugin_dir / "resources" / "HYSongYunLangHeiW-1.ttf"
+    config.logo_dir = plugin_dir / "views" / "parser" / "logos"
+    renderer = PostCardRenderer(config, ParserService(config))
+    renderer.load_resources()
+    sticker_path = tmp_path / "sticker.png"
+    with Image.new("RGB", (24, 24), (200, 25, 75)) as sticker:
+        sticker.save(sticker_path)
+    before = TextContent("Hello ")
+    sticker = StickerContent(MediaSource.from_path(sticker_path), "[wave]")
+    after = TextContent("world")
+    post = Post(Platform("x", "X"), contents=[before, sticker, after])
+    translations = {
+        id(before): Translation("你好 ", language_code="en"),
+        id(after): Translation("世界", language_code="en"),
+    }
+    markups = []
+    monkeypatch.setattr(
+        blitz_py,
+        "render_png",
+        lambda markup, **options: (markups.append(markup), b"png")[1],
+    )
+    rendered = await renderer.render_card(post, translations=translations)
+    assert rendered is not None
+    markup = "".join(markups)
+    assert "【译自 en】" not in markup
+    assert "Hello " not in markup and "world" not in markup
+    assert markup.index("你好 ") < markup.index('class="inline-sticker"')
+    assert markup.index('class="inline-sticker"') < markup.index("世界")

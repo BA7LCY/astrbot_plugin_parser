@@ -4,12 +4,13 @@ import json
 
 import pytest
 from aiohttp import ClientConnectionError, DummyCookieJar
+from yarl import URL
+
 from data.plugins.astrbot_plugin_parser.core.exception import (
     ContentUnavailableError,
     ParseException,
 )
 from data.plugins.astrbot_plugin_parser.core.parsers import V2EXParser
-from yarl import URL
 
 
 @pytest.mark.asyncio
