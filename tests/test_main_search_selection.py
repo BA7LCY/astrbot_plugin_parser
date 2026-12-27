@@ -228,6 +228,7 @@ async def test_numbered_selection_expires_without_recalling_menu(chat_search):
         ("B站搜索", "bilibili"),
         ("b站搜索", "bilibili"),
         ("老福特搜索", "lofter"),
+        ("贴吧搜索", "tieba"),
         ("YouTube搜索", "youtube"),
         ("youtube搜索", "youtube"),
     ],

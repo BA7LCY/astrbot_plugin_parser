@@ -2,6 +2,7 @@
 
 import json
 import re
+from html import unescape
 from typing import ClassVar
 from urllib.parse import urljoin, urlsplit
 
@@ -29,16 +30,39 @@ from ...models import (
 from ...utils.article import article_contents
 from ...utils.comments import html_comment_content
 from ...utils.cookie import CookieJar
+from ...utils.counts import parse_count
+from ...utils.time import parse_duration
 from ...utils.url import is_trusted_https_url
 from ...utils.webpage import read_page_body
 from ..base import BaseParser, handle
 from .login import TiebaLoginProvider
 
 
+def _clean_text(value: object) -> str:
+    """清理贴吧搜索返回的标题、正文和作者文本。
+
+    Args:
+        value: 接口返回的原始字段。
+
+    Returns:
+        去除 HTML 标签、实体和多余空白后的文本。
+    """
+    if not isinstance(value, str):
+        return ""
+    text = (
+        BeautifulSoup(value, "html.parser").get_text(" ", strip=True)
+        if "<" in value
+        else unescape(value)
+    )
+    return " ".join(text.split())
+
+
 class TiebaParser(BaseParser):
     """Fetch a thread's first post with its ordered images and video."""
 
     platform: ClassVar[Platform] = Platform("tieba", "贴吧")
+    SEARCH_URL = "https://tieba.baidu.com/mo/q/search/thread"
+    MAX_PAGE_SIZE = 50
     MEDIA_DOMAINS = ("baidu.com", "bdimg.com", "bdstatic.com", "bcebos.com")
 
     def __init__(self, config: PluginConfig):
@@ -50,6 +74,174 @@ class TiebaParser(BaseParser):
         self.downloader = AiohttpDownloader(config, proxy=self.proxy)
         self._resources.push_async_callback(self.downloader.close)
         self.ytdlp = YtDlpDownloader(config, proxy=self.proxy)
+
+    async def search(
+        self, keyword: str, *, page: int = 1, count: int = 10
+    ) -> list[Post]:
+        """搜索贴吧公开帖子。
+
+        Args:
+            keyword: 搜索关键词。
+            page: 从 1 开始的页码。
+            count: 期望返回的条数；接口每页最多返回 50 条。
+
+        Returns:
+            按接口顺序去重后的帖子候选列表，候选正文为 None。
+
+        Raises:
+            ContentUnavailableError: 搜索请求失败或接口响应无效。
+        """
+        keyword = keyword.strip()
+        if not keyword or count <= 0:
+            return []
+        async with self.session.get(
+            self.SEARCH_URL,
+            params={
+                "word": keyword,
+                "pn": max(page, 1) - 1,
+                "rn": min(count, self.MAX_PAGE_SIZE),
+            },
+            headers=COMMON_HEADER,
+            allow_redirects=False,
+        ) as response:
+            if response.status != 200:
+                raise ContentUnavailableError("贴吧搜索暂不可用")
+            try:
+                payload = json.loads(await read_page_body(response))
+            except (ValueError, RecursionError) as exc:
+                raise ContentUnavailableError("贴吧搜索数据无效") from exc
+
+        match payload:
+            case {"no": 0 | "0", "data": {"post_list": list(rows)}}:
+                pass
+            case {"no": 0 | "0", "data": {"post_list": None}}:
+                return []
+            case _:
+                raise ContentUnavailableError("贴吧搜索暂不可用")
+
+        results: list[Post] = []
+        seen: set[str] = set()
+        for row in rows:
+            if not isinstance(row, dict):
+                continue
+            post = self._build_search_post(row)
+            if post is None or post.source_id in seen:
+                continue
+            seen.add(post.source_id)
+            results.append(post)
+        return results
+
+    def _build_search_post(self, row: dict) -> Post | None:
+        """将单条搜索结果转换为帖子候选。
+
+        Args:
+            row: 搜索接口 post_list 中的条目。
+
+        Returns:
+            候选条目；帖子 ID 缺失或非法时返回 None。
+        """
+        raw_id = row.get("tid")
+        if isinstance(raw_id, bool):
+            return None
+        if isinstance(raw_id, int):
+            thread_id = str(raw_id)
+        elif isinstance(raw_id, str):
+            thread_id = raw_id.strip()
+        else:
+            return None
+        if not re.fullmatch(r"[1-9]\d{0,23}", thread_id):
+            return None
+
+        url = f"https://tieba.baidu.com/p/{thread_id}"
+        title = _clean_text(row.get("title"))
+        content = _clean_text(row.get("content"))
+        if content in {"视频来自：", "视频来自:"}:
+            content = ""
+        forum = _clean_text(row.get("forum_name"))
+        title = title or content or f"贴吧帖子 {thread_id}"
+        summary = content if content and content != title else forum
+
+        author: Author | None = None
+        user = row.get("user")
+        if isinstance(user, dict):
+            name = _clean_text(user.get("show_nickname")) or _clean_text(
+                user.get("user_name")
+            )
+            if name:
+                avatar_url = user.get("portraith")
+                if not isinstance(avatar_url, str) or not avatar_url:
+                    avatar_url = user.get("portrait")
+                avatar = (
+                    self.downloader.download(
+                        avatar_url, default_suffix=".jpg", headers={"Referer": url}
+                    )
+                    if isinstance(avatar_url, str)
+                    and is_trusted_https_url(avatar_url, self.MEDIA_DOMAINS)
+                    else None
+                )
+                raw_uid = user.get("user_id")
+                author = Author(
+                    name,
+                    avatar=avatar,
+                    source_id=str(raw_uid) if type(raw_uid) in (int, str) else None,
+                )
+
+        cover: ImageContent | None = None
+        media = row.get("media")
+        items = (
+            media
+            if isinstance(media, list)
+            else [media]
+            if isinstance(media, dict)
+            else []
+        )
+        for item in items:
+            if not isinstance(item, dict):
+                continue
+            cover_url = ""
+            if item.get("type") == "pic":
+                for key in ("small_pic", "water_pic", "big_pic"):
+                    candidate = item.get(key)
+                    if isinstance(candidate, str) and is_trusted_https_url(
+                        candidate, self.MEDIA_DOMAINS
+                    ):
+                        cover_url = candidate
+                        break
+            elif item.get("type") == "flash":
+                candidate = item.get("vpic")
+                if isinstance(candidate, str) and is_trusted_https_url(
+                    candidate, self.MEDIA_DOMAINS
+                ):
+                    cover_url = candidate
+            if cover_url:
+                cover = ImageContent(
+                    self.downloader.download(
+                        cover_url, default_suffix=".jpg", headers={"Referer": url}
+                    )
+                )
+                break
+
+        timestamp = parse_count(row.get("create_time"))
+        if timestamp is None:
+            timestamp = parse_count(row.get("time"))
+        duration = parse_duration(row.get("duration"))
+        play_count = parse_count(row.get("play_count"))
+        return Post(
+            platform=self.platform,
+            source_id=thread_id,
+            url=url,
+            title=title,
+            summary=summary,
+            cover=cover,
+            author=author,
+            timestamp=timestamp,
+            duration=duration if duration and duration > 0 else None,
+            view_count=play_count if play_count and play_count > 0 else None,
+            like_count=parse_count(row.get("like_num")),
+            share_count=parse_count(row.get("share_num")),
+            comment_count=parse_count(row.get("post_num")),
+            contents=None,
+        )
 
     @handle(
         "tieba.baidu.com/p/",
