@@ -1003,7 +1003,7 @@ class WebController:
         add_content_media = job.add_content_media
         sources: tuple[MediaSource, ...] = ()
 
-        def serialize_preview(post: Post, *, include_reference: bool = True) -> dict:
+        def serialize_preview(post: Post) -> dict:
             author = None
             if post.author:
                 author = {
@@ -1049,19 +1049,17 @@ class WebController:
                     )
                     continue
                 if isinstance(content, PostReferenceContent):
-                    if include_reference or content.is_embedded:
-                        referenced = serialize_preview(
-                            content.post,
-                            include_reference=include_reference and content.is_embedded,
-                        )
-                        indexes.append(
-                            add_item(
-                                WebItem(
-                                    "post_reference",
-                                    {"relation": content.relation, "post": referenced},
-                                )
+                    indexes.append(
+                        add_item(
+                            WebItem(
+                                "post_reference",
+                                {
+                                    "relation": content.relation,
+                                    "post": serialize_preview(content.post),
+                                },
                             )
                         )
+                    )
                     continue
                 if isinstance(content, (TextContent, MarkdownContent)):
                     index = add_item(WebItem.from_content(content))

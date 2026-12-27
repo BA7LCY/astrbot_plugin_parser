@@ -1370,7 +1370,7 @@ async def test_send_keeps_original_content_order_across_chains(
 
     assert await sender.send_post(event, result)
 
-    (lead, *reference), (clip,), (following, photo) = [
+    (lead, *reference), (clip,), (following, *nested, photo) = [
         call.args[0] for call in event.send.call_args_list
     ]
     assert lead.text == "before media"
@@ -1379,6 +1379,9 @@ async def test_send_keeps_original_content_order_across_chains(
     )
     assert clip.file == video_path.as_uri()
     assert following.text == middle.text
+    assert [segment.text for segment in nested] == (
+        ["引用原帖", "second level"] if quoted else []
+    )
     assert photo.file == image_path.as_uri()
 
 

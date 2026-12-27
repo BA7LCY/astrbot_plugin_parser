@@ -411,7 +411,6 @@ class PostCardRenderer:
         content_ids: set[int],
         markup: Any,
         *,
-        include_reference: bool = True,
         translations: Mapping[int, Translation] | None = None,
     ) -> Iterator[_Block]:
         translations = translations or {}
@@ -516,7 +515,7 @@ class PostCardRenderer:
                     yield markup.copy_parts(parts)
                 continue
             match item:
-                case PostReferenceContent() if include_reference or item.is_embedded:
+                case PostReferenceContent():
                     label = "" if item.relation == "quote" else reference_heading(item)
                     reference = _Reference(label)
                     children = self._post_blocks(
@@ -526,7 +525,6 @@ class PostCardRenderer:
                         images,
                         content_ids,
                         markup,
-                        include_reference=include_reference and item.is_embedded,
                         translations=translations,
                     )
                     yield _ReferenceBlock(reference, next(children, Markup()))

@@ -188,22 +188,13 @@ class Post:
     extra: dict[str, Any] = field(default_factory=dict, repr=False)
     """解析器保留的备用信息"""
 
-    def iter_referenced_posts(
-        self, *, include_reference: bool = True
-    ) -> Iterator["Post"]:
-        """Yield visible references in content order.
-
-        Args:
-            include_reference: Whether a quote or repost may be expanded.
+    def iter_referenced_posts(self) -> Iterator["Post"]:
+        """Yield references in content order.
 
         Yields:
-            Referenced posts, including embedded works within a direct reference.
+            Referenced posts and their embedded works.
         """
         for content in self.contents or ():
-            if isinstance(content, PostReferenceContent) and (
-                include_reference or content.is_embedded
-            ):
+            if isinstance(content, PostReferenceContent):
                 yield content.post
-                yield from content.post.iter_referenced_posts(
-                    include_reference=include_reference and content.is_embedded
-                )
+                yield from content.post.iter_referenced_posts()

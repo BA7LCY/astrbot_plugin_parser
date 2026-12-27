@@ -277,8 +277,3 @@ class PostReferenceContent(Content):
 
     post: "Post" = field(kw_only=False)
     relation: Literal["repost", "quote", "embed"]
-
-    @property
-    def is_embedded(self) -> bool:
-        """Whether the reference represents part of the work's own content."""
-        return self.relation == "embed"

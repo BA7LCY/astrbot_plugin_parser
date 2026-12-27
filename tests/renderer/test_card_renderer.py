@@ -443,7 +443,15 @@ async def test_paginated_reference_keeps_nested_layout_and_reading_order(
     quoted_post = Post(platform, contents=[quote])
     embedded_post = Post(
         platform,
-        contents=[PostReferenceContent(quoted_post, relation="quote")],
+        contents=[
+            PostReferenceContent(
+                Post(
+                    platform,
+                    contents=[PostReferenceContent(quoted_post, relation="quote")],
+                ),
+                relation="quote",
+            )
+        ],
     )
     post = Post(
         platform,
@@ -462,7 +470,7 @@ async def test_paginated_reference_keeps_nested_layout_and_reading_order(
     ]
     assert len(quoted_pages) > 1
     for document in quoted_pages:
-        assert document.count('<section class="repost">') == 2
+        assert document.count('<section class="repost">') == 3
         headings = BeautifulSoup(document, "html.parser").select(".repost > h2")
         assert [heading.get_text() for heading in headings] == ["嵌入作品"]
         assert document.index("Quoted paragraph") < document.index("</section>")

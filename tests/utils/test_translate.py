@@ -288,19 +288,16 @@ async def test_translate_post_covers_thread_quote_comments_and_replies(
 
 
 @pytest.mark.asyncio
-async def test_card_translates_only_visible_references_and_comment_rows(
+async def test_card_translates_nested_references_and_visible_comment_rows(
     make_parser_config,
 ):
     provider = _Provider()
     service = _service(make_parser_config, context=_Context(provider), card_auto=True)
     outer = TextContent("Outer body")
     quoted = TextContent("Visible quote")
+    nested = TextContent("Visible second-level quote")
+    third = TextContent("Visible third-level quote")
     embedded = TextContent("Visible embedded post")
-    hidden = Post(
-        PLATFORM,
-        contents=[TextContent("Hidden quote")],
-        comments=[Comment("Hidden", contents=(TextContent("Hidden quote comment"),))],
-    )
     deep_reply = Comment("Deep reply", contents=(TextContent("Hidden deep reply"),))
     reply = Comment(
         "Reply", contents=(TextContent("Visible reply"),), replies=(deep_reply,)
@@ -312,8 +309,21 @@ async def test_card_translates_only_visible_references_and_comment_rows(
         PLATFORM,
         contents=[
             quoted,
-            PostReferenceContent(hidden, relation="quote"),
-            PostReferenceContent(Post(PLATFORM, contents=[embedded]), relation="embed"),
+            PostReferenceContent(
+                Post(
+                    PLATFORM,
+                    contents=[
+                        nested,
+                        PostReferenceContent(
+                            Post(PLATFORM, contents=[third]), relation="quote"
+                        ),
+                        PostReferenceContent(
+                            Post(PLATFORM, contents=[embedded]), relation="embed"
+                        ),
+                    ],
+                ),
+                relation="quote",
+            ),
         ],
         comments=[comment],
     )
@@ -328,6 +338,8 @@ async def test_card_translates_only_visible_references_and_comment_rows(
         assert set(translations) == {
             id(outer),
             id(quoted),
+            id(nested),
+            id(third),
             id(embedded),
             id(comment),
             id(reply),
@@ -335,7 +347,14 @@ async def test_card_translates_only_visible_references_and_comment_rows(
         prompts = [str(call["prompt"]) for call in provider.calls]
         batch = next(prompt for prompt in prompts if prompt.startswith("{"))
         assert json.loads(batch) == {"0": "Visible quote comment", "1": "Visible reply"}
-        assert set(prompts) == {outer.text, quoted.text, embedded.text, batch}
+        assert set(prompts) == {
+            outer.text,
+            quoted.text,
+            nested.text,
+            third.text,
+            embedded.text,
+            batch,
+        }
     finally:
         await service.aclose()
 

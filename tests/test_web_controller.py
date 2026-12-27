@@ -228,7 +228,15 @@ async def test_parse_publishes_shared_media_for_the_job_owner(
                         "like_count": "1.2万",
                         "share_count": "999+",
                     },
-                    contents=[post_cover],
+                    contents=[
+                        post_cover,
+                        PostReferenceContent(
+                            Post(
+                                platform, contents=[TextContent("Second-level quote")]
+                            ),
+                            relation="quote",
+                        ),
+                    ],
                 ),
                 relation="quote",
             ),
@@ -263,12 +271,17 @@ async def test_parse_publishes_shared_media_for_the_job_owner(
         "source_id": None,
         "profile_url": None,
     }
-    assert result["result"]["cover"] == 6
-    assert result["result"]["items"] == [1, 3, 5]
-    avatar, caption, cover, video, repost, reference, original = result["media"]
+    assert result["result"]["cover"] == 8
+    assert result["result"]["items"] == [1, 3, 7]
+    avatar, caption, cover, video, repost, nested_body, nested, reference, original = (
+        result["media"]
+    )
     assert (reference["kind"], reference["relation"]) == ("post_reference", "quote")
     assert reference["post"]["cover"] == 4
-    assert reference["post"]["items"] == [4]
+    assert reference["post"]["items"] == [4, 6]
+    assert (nested["kind"], nested["relation"]) == ("post_reference", "quote")
+    assert nested["post"]["items"] == [5]
+    assert nested_body["text"] == "Second-level quote"
     assert reference["post"]["like_count"] == 12000
     assert reference["post"]["share_count"] is None
     assert reference["post"]["approximate_counts"] == {
