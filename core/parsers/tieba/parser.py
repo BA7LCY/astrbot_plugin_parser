@@ -6,7 +6,7 @@ from contextlib import suppress
 from datetime import datetime, timedelta, timezone
 from html import unescape
 from itertools import groupby
-from typing import ClassVar
+from typing import ClassVar, TypeGuard
 from urllib.parse import urljoin, urlsplit
 
 from aiohttp import ClientError, ClientSession, ClientTimeout, DummyCookieJar
@@ -206,14 +206,18 @@ class TiebaParser(BaseParser):
             if not isinstance(row, dict):
                 continue
             post = self._build_search_post(row)
-            if post is None or post.source_id in seen:
+            if (
+                post is None
+                or (source_id := post.source_id) is None
+                or source_id in seen
+            ):
                 continue
-            seen.add(post.source_id)
+            seen.add(source_id)
             results.append(post)
         return results
 
     @classmethod
-    def _is_media_url(cls, url: object) -> bool:
+    def _is_media_url(cls, url: object) -> TypeGuard[str]:
         """Check whether a media URL uses a trusted Tieba HTTPS host."""
         return (
             isinstance(url, str)
