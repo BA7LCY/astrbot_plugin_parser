@@ -6,6 +6,7 @@ from html import unescape
 from typing import ClassVar
 from urllib.parse import urljoin, urlsplit
 
+from aiohttp import ClientError, ClientSession, ClientTimeout, DummyCookieJar
 from bs4 import BeautifulSoup
 from bs4.element import Tag
 
@@ -64,6 +65,19 @@ class TiebaParser(BaseParser):
     SEARCH_URL = "https://tieba.baidu.com/mo/q/search/thread"
     MAX_PAGE_SIZE = 50
     MEDIA_DOMAINS = ("baidu.com", "bdimg.com", "bdstatic.com", "bcebos.com")
+    MEDIA_HOSTS = (
+        "gss0.bdstatic.com",
+        "gsp0.bdstatic.com",
+        "himg.bdimg.com",
+        "imgsa.baidu.com",
+        "imgsrc.baidu.com",
+        "tb1.bdstatic.com",
+        "tb-video.bdstatic.com",
+        "tieba-ares.cdn.bcebos.com",
+        "tieba.baidu.com",
+        "tiebapic.baidu.com",
+        "video.bdstatic.com",
+    )
 
     def __init__(self, config: PluginConfig):
         super().__init__(config)
@@ -71,9 +85,22 @@ class TiebaParser(BaseParser):
         login = QRLogin(config, TiebaLoginProvider)
         self.login_flow = login.run
         self.check_login = login.check
-        self.downloader = AiohttpDownloader(config, proxy=self.proxy)
+        self.downloader = AiohttpDownloader(
+            config, proxy=self.proxy, trusted_hosts=self.MEDIA_HOSTS
+        )
         self._resources.push_async_callback(self.downloader.close)
         self.ytdlp = YtDlpDownloader(config, proxy=self.proxy)
+
+    @property
+    def session(self) -> ClientSession:
+        """Reuse the parsing session without storing response cookies."""
+        if self._session is None or self._session.closed:
+            self._session = ClientSession(
+                proxy=self.proxy,
+                timeout=ClientTimeout(total=self.cfg.network.common_timeout),
+                cookie_jar=DummyCookieJar(),
+            )
+        return self._session
 
     async def search(
         self, keyword: str, *, page: int = 1, count: int = 10
@@ -94,22 +121,29 @@ class TiebaParser(BaseParser):
         keyword = keyword.strip()
         if not keyword or count <= 0:
             return []
-        async with self.session.get(
-            self.SEARCH_URL,
-            params={
-                "word": keyword,
-                "pn": max(page, 1) - 1,
-                "rn": min(count, self.MAX_PAGE_SIZE),
-            },
-            headers=COMMON_HEADER,
-            allow_redirects=False,
-        ) as response:
-            if response.status != 200:
-                raise ContentUnavailableError("贴吧搜索暂不可用")
-            try:
-                payload = json.loads(await read_page_body(response))
-            except (ValueError, RecursionError) as exc:
-                raise ContentUnavailableError("贴吧搜索数据无效") from exc
+        try:
+            async with self.session.get(
+                self.SEARCH_URL,
+                params={
+                    "word": keyword,
+                    "pn": max(page, 1) - 1,
+                    "rn": min(count, self.MAX_PAGE_SIZE),
+                },
+                headers=COMMON_HEADER,
+                allow_redirects=False,
+            ) as response:
+                if response.status != 200:
+                    raise ContentUnavailableError("贴吧搜索暂不可用")
+                try:
+                    body = await read_page_body(response)
+                except ParseException as exc:
+                    raise ContentUnavailableError("贴吧搜索数据无效") from exc
+        except (ClientError, TimeoutError) as exc:
+            raise ContentUnavailableError("贴吧搜索暂不可用") from exc
+        try:
+            payload = json.loads(body)
+        except (ValueError, RecursionError) as exc:
+            raise ContentUnavailableError("贴吧搜索数据无效") from exc
 
         match payload:
             case {"no": 0 | "0", "data": {"post_list": list(rows)}}:
@@ -130,6 +164,15 @@ class TiebaParser(BaseParser):
             seen.add(post.source_id)
             results.append(post)
         return results
+
+    @classmethod
+    def _is_media_url(cls, url: object) -> bool:
+        """Check whether a media URL uses a trusted Tieba HTTPS host."""
+        return (
+            isinstance(url, str)
+            and is_trusted_https_url(url, cls.MEDIA_HOSTS)
+            and urlsplit(url).hostname in cls.MEDIA_HOSTS
+        )
 
     def _build_search_post(self, row: dict) -> Post | None:
         """将单条搜索结果转换为帖子候选。
@@ -175,8 +218,7 @@ class TiebaParser(BaseParser):
                     self.downloader.download(
                         avatar_url, default_suffix=".jpg", headers={"Referer": url}
                     )
-                    if isinstance(avatar_url, str)
-                    and is_trusted_https_url(avatar_url, self.MEDIA_DOMAINS)
+                    if self._is_media_url(avatar_url)
                     else None
                 )
                 raw_uid = user.get("user_id")
@@ -202,16 +244,12 @@ class TiebaParser(BaseParser):
             if item.get("type") == "pic":
                 for key in ("small_pic", "water_pic", "big_pic"):
                     candidate = item.get(key)
-                    if isinstance(candidate, str) and is_trusted_https_url(
-                        candidate, self.MEDIA_DOMAINS
-                    ):
+                    if self._is_media_url(candidate):
                         cover_url = candidate
                         break
             elif item.get("type") == "flash":
                 candidate = item.get("vpic")
-                if isinstance(candidate, str) and is_trusted_https_url(
-                    candidate, self.MEDIA_DOMAINS
-                ):
+                if self._is_media_url(candidate):
                     cover_url = candidate
             if cover_url:
                 cover = ImageContent(

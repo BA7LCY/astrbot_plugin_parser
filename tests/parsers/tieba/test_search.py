@@ -3,10 +3,15 @@
 import json
 
 import pytest
-from data.plugins.astrbot_plugin_parser.core.exception import ContentUnavailableError
+from aiohttp import ClientConnectionError
+from data.plugins.astrbot_plugin_parser.core.exception import (
+    ContentUnavailableError,
+    ParseException,
+)
 from data.plugins.astrbot_plugin_parser.core.models import ImageContent, MediaSource
 from data.plugins.astrbot_plugin_parser.core.parsers import TiebaParser
 from data.plugins.astrbot_plugin_parser.tests.parsers.cases import download_calls
+from yarl import URL
 
 SEARCH_URL = "https://tieba.baidu.com/mo/q/search/thread"
 AVATAR_URL = "https://gss0.bdstatic.com/avatar.jpg"
@@ -203,12 +208,29 @@ async def test_search_dedupes_and_skips_invalid_rows(
             ],
         ),
         _row("102", title="Same", content="Same", forum_name="golang", user=plain_user),
+        _row(
+            103,
+            title="Subdomain",
+            content="Subdomain body",
+            user={
+                "user_name": "subdomain",
+                "user_id": 1,
+                "show_nickname": "Subdomain",
+                "portraith": "https://evil.tiebapic.baidu.com/avatar.jpg",
+            },
+            media=[
+                {
+                    "type": "pic",
+                    "small_pic": "https://evil.tiebapic.baidu.com/cover.jpg",
+                }
+            ],
+        ),
     ]
     http.get.side_effect = [body_response(json.dumps(_payload(rows)))]
 
     posts = await parser.search("python")
 
-    assert [post.source_id for post in posts] == ["100", "101", "102"]
+    assert [post.source_id for post in posts] == ["100", "101", "102", "103"]
     fallback = posts[1]
     assert fallback.title == "贴吧帖子 101"
     assert fallback.summary == "rust"
@@ -216,6 +238,9 @@ async def test_search_dedupes_and_skips_invalid_rows(
     assert fallback.author is not None
     assert fallback.author.avatar is None
     assert posts[2].summary == "golang"
+    assert posts[3].cover is None
+    assert posts[3].author is not None
+    assert posts[3].author.avatar is None
     assert downloader.download.call_count == 0
 
 
@@ -248,3 +273,42 @@ async def test_search_rejects_failed_or_invalid_responses(
         http.get.side_effect = [reply]
         with pytest.raises(ContentUnavailableError):
             await parser.search("python")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "error", [ClientConnectionError("network down"), TimeoutError("timed out")]
+)
+async def test_search_converts_transport_errors(make_parser, http, error):
+    parser = make_parser(TiebaParser)
+    http.get.side_effect = error
+
+    with pytest.raises(ContentUnavailableError) as exc_info:
+        await parser.search("python")
+
+    assert exc_info.value.__cause__ is error
+
+
+@pytest.mark.asyncio
+async def test_search_converts_oversized_response(make_parser, http, body_response):
+    parser = make_parser(TiebaParser)
+    http.get.side_effect = [body_response("x" * (4 * 1024 * 1024 + 1))]
+
+    with pytest.raises(ContentUnavailableError) as exc_info:
+        await parser.search("python")
+
+    assert isinstance(exc_info.value.__cause__, ParseException)
+
+
+@pytest.mark.asyncio
+async def test_search_session_does_not_keep_response_cookies(make_parser_config):
+    parser = TiebaParser(make_parser_config("tieba"))
+    url = URL(SEARCH_URL)
+    try:
+        session = parser.session
+        session.cookie_jar.update_cookies({"BDUSS": "fixture"}, response_url=url)
+
+        assert parser.session is session
+        assert not parser.session.cookie_jar.filter_cookies(url)
+    finally:
+        await parser.close_session()
