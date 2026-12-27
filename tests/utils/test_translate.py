@@ -288,6 +288,59 @@ async def test_translate_post_covers_thread_quote_comments_and_replies(
 
 
 @pytest.mark.asyncio
+async def test_card_translates_only_visible_references_and_comment_rows(
+    make_parser_config,
+):
+    provider = _Provider()
+    service = _service(make_parser_config, context=_Context(provider), card_auto=True)
+    outer = TextContent("Outer body")
+    quoted = TextContent("Visible quote")
+    embedded = TextContent("Visible embedded post")
+    hidden = Post(
+        PLATFORM,
+        contents=[TextContent("Hidden quote")],
+        comments=[Comment("Hidden", contents=(TextContent("Hidden quote comment"),))],
+    )
+    deep_reply = Comment("Deep reply", contents=(TextContent("Hidden deep reply"),))
+    reply = Comment(
+        "Reply", contents=(TextContent("Visible reply"),), replies=(deep_reply,)
+    )
+    comment = Comment(
+        "Reader", contents=(TextContent("Visible quote comment"),), replies=(reply,)
+    )
+    first = Post(
+        PLATFORM,
+        contents=[
+            quoted,
+            PostReferenceContent(hidden, relation="quote"),
+            PostReferenceContent(Post(PLATFORM, contents=[embedded]), relation="embed"),
+        ],
+        comments=[comment],
+    )
+    post = Post(
+        PLATFORM, contents=[outer, PostReferenceContent(first, relation="quote")]
+    )
+
+    try:
+        translations = await service.translate_post(post)
+        assert translations[id(comment)].text == "译:Visible quote comment"
+        assert translations[id(reply)].text == "译:Visible reply"
+        assert set(translations) == {
+            id(outer),
+            id(quoted),
+            id(embedded),
+            id(comment),
+            id(reply),
+        }
+        prompts = [str(call["prompt"]) for call in provider.calls]
+        batch = next(prompt for prompt in prompts if prompt.startswith("{"))
+        assert json.loads(batch) == {"0": "Visible quote comment", "1": "Visible reply"}
+        assert set(prompts) == {outer.text, quoted.text, embedded.text, batch}
+    finally:
+        await service.aclose()
+
+
+@pytest.mark.asyncio
 async def test_disabling_card_translation_does_not_call_provider(make_parser_config):
     provider = _Provider()
     service = _service(
@@ -367,6 +420,115 @@ async def test_concurrent_requests_for_same_text_share_one_call(
     assert first == second
     assert len(provider.calls) == 1
     await service.aclose()
+
+
+@pytest.mark.asyncio
+async def test_cancelled_translation_group_does_not_dispatch_queued_texts(
+    make_parser_config,
+):
+    started = asyncio.Event()
+    release = asyncio.Event()
+
+    class HeldProvider(_Provider):
+        async def text_chat(self, **kwargs: object) -> _Response:
+            response = await super().text_chat(**kwargs)
+            if len(self.calls) == 4:
+                started.set()
+            await release.wait()
+            return response
+
+    provider = HeldProvider()
+    service = _service(
+        make_parser_config, context=_Context(provider), max_concurrency=4
+    )
+    units = {index: f"English text number {index}" for index in range(12)}
+    translations = asyncio.create_task(
+        service.translate_many(units, source_languages=dict.fromkeys(units, "en"))
+    )
+    try:
+        await asyncio.wait_for(started.wait(), timeout=5)
+        translations.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await translations
+        release.set()
+        assert await service.translate_text("Next request", source_language="en")
+        assert [call["prompt"] for call in provider.calls] == [
+            *(units[index] for index in range(4)),
+            "Next request",
+        ]
+    finally:
+        await service.aclose()
+
+
+@pytest.mark.asyncio
+async def test_cancelled_batch_still_translates_text_with_another_waiter(
+    make_parser_config,
+):
+    started = asyncio.Event()
+    release = asyncio.Event()
+    shared_started = asyncio.Event()
+    shared_release = asyncio.Event()
+
+    class HeldProvider(_Provider):
+        async def text_chat(self, **kwargs: object) -> _Response:
+            response = await super().text_chat(**kwargs)
+            if kwargs["prompt"] == "Busy request":
+                started.set()
+                await release.wait()
+            elif str(kwargs["prompt"]).startswith("{"):
+                shared_started.set()
+                await shared_release.wait()
+            return response
+
+    provider = HeldProvider()
+    service = _service(
+        make_parser_config, context=_Context(provider), max_concurrency=1
+    )
+    busy = asyncio.create_task(
+        service.translate_text("Busy request", source_language="en")
+    )
+    try:
+        await asyncio.wait_for(started.wait(), timeout=5)
+        comments = {"shared": "Shared comment", "unused": "Unused comment"}
+        batch = asyncio.create_task(
+            service.translate_comments(
+                comments, source_languages=dict.fromkeys(comments, "en")
+            )
+        )
+        orphan = asyncio.create_task(
+            service.translate_text("Unused text", source_language="en")
+        )
+        await asyncio.sleep(0)
+        shared = asyncio.create_task(
+            service.translate_text("Shared comment", source_language="en")
+        )
+        await asyncio.sleep(0)
+        batch.cancel()
+        orphan.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await batch
+        with pytest.raises(asyncio.CancelledError):
+            await orphan
+        release.set()
+        assert await busy
+        await asyncio.wait_for(shared_started.wait(), timeout=5)
+        late = asyncio.create_task(
+            service.translate_text("Unused comment", source_language="en")
+        )
+        await asyncio.sleep(0)
+        shared_release.set()
+        assert await shared == Translation("译:Shared comment", language_code="en")
+        assert await late == Translation("译:Unused comment", language_code="en")
+        assert await service.translate_text("Next request", source_language="en")
+        prompts = [str(call["prompt"]) for call in provider.calls]
+        assert prompts == [
+            "Busy request",
+            '{"0":"Shared comment"}',
+            "Unused comment",
+            "Next request",
+        ]
+    finally:
+        await service.aclose()
 
 
 @pytest.mark.asyncio

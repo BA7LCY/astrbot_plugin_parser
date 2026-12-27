@@ -7,7 +7,7 @@ import hashlib
 import inspect
 import json
 import re
-from collections.abc import Awaitable, Callable, Hashable, Iterable, Mapping
+from collections.abc import Awaitable, Callable, Hashable, Mapping
 from string import Template
 from textwrap import dedent
 from typing import Any
@@ -21,11 +21,9 @@ from astrbot.api import logger
 from ..cache import TranslationCache, TranslationKey
 from ..config import PluginConfig
 from ..models import (
-    Comment,
     Content,
     MarkdownContent,
     Post,
-    PostReferenceContent,
     TextContent,
     Translation,
 )
@@ -69,7 +67,8 @@ class TranslationService:
     def __init__(self, config: PluginConfig) -> None:
         self.config = config
         self._cache = TranslationCache()
-        self._slots = asyncio.Semaphore(max(1, int(config.translate.max_concurrency)))
+        self._concurrency = max(1, int(config.translate.max_concurrency))
+        self._slots = asyncio.Semaphore(self._concurrency)
 
     @staticmethod
     def _parse_language_tag(value: object) -> Language | None:
@@ -254,9 +253,14 @@ class TranslationService:
             content_digest=hashlib.sha256(text.encode("utf-8")).hexdigest(),
         )
 
-    async def _complete(self, provider: Any, prompt: str, system_prompt: str) -> str:
+    async def _complete(
+        self, provider: Any, build_prompt: Callable[[], str | None], system_prompt: str
+    ) -> str:
         try:
             async with self._slots:
+                prompt = build_prompt()
+                if prompt is None:
+                    return ""
                 async with asyncio.timeout(self.config.translate.timeout):
                     response = await provider.text_chat(
                         prompt=prompt, system_prompt=system_prompt
@@ -302,7 +306,11 @@ class TranslationService:
         key = self._cache_key(text, target, self._provider_identity(provider))
 
         async def load() -> Translation | None:
-            body = await self._complete(provider, text, self._system_prompt(target))
+            body = await self._complete(
+                provider,
+                lambda: None if self._cache.discard_if_unobserved(key) else text,
+                self._system_prompt(target),
+            )
             return self._parse_response(text, body)
 
         return await self._cache.get(key, load=load)
@@ -349,16 +357,31 @@ class TranslationService:
             missing: list[TranslationKey],
         ) -> Callable[[], Awaitable[dict[TranslationKey, Translation | None]]] | None:
             nonlocal too_large
-            originals = {str(index): texts[key] for index, key in enumerate(missing)}
+            entries = {str(index): key for index, key in enumerate(missing)}
+            originals = {index: texts[key] for index, key in entries.items()}
             prompt = json.dumps(originals, ensure_ascii=False, separators=(",", ":"))
             if len(prompt) > self.config.translate.max_input_chars:
                 too_large = True
                 return None
 
             async def load() -> dict[TranslationKey, Translation | None]:
+                active: dict[str, str] = {}
+
+                def build_prompt() -> str | None:
+                    active.update(
+                        (index, originals[index])
+                        for index, key in entries.items()
+                        if not self._cache.discard_if_unobserved(key)
+                    )
+                    if not active:
+                        return None
+                    if len(active) == len(entries):
+                        return prompt
+                    return json.dumps(active, ensure_ascii=False, separators=(",", ":"))
+
                 body = await self._complete(
                     provider,
-                    prompt,
+                    build_prompt,
                     self._COMMENT_BATCH_PROMPT.substitute(target_language=target),
                 )
                 try:
@@ -368,8 +391,10 @@ class TranslationService:
                 if not isinstance(payload, dict):
                     payload = {}
                 return {
-                    key: self._parse_entry(texts[key], payload.get(str(index)))
-                    for index, key in enumerate(missing)
+                    key: self._parse_entry(originals[index], payload.get(index))
+                    if index in active
+                    else None
+                    for index, key in entries.items()
                 }
 
             return load
@@ -402,20 +427,27 @@ class TranslationService:
         languages = source_languages or {}
 
         texts = {key: text for key, text in units.items() if isinstance(key, Hashable)}
-        results = await asyncio.gather(
-            *(
-                self.translate_text(
-                    text, target_language=target, source_language=languages.get(key, "")
-                )
-                for key, text in texts.items()
-            ),
+        pending = iter(texts.items())
+        translations: dict[Key, Translation] = {}
+
+        async def translate_pending() -> None:
+            for key, text in pending:
+                try:
+                    translation = await self.translate_text(
+                        text,
+                        target_language=target,
+                        source_language=languages.get(key, ""),
+                    )
+                except Exception:
+                    continue
+                if translation is not None:
+                    translations[key] = translation
+
+        await asyncio.gather(
+            *(translate_pending() for _ in range(min(len(texts), self._concurrency))),
             return_exceptions=True,
         )
-        return {
-            key: translation
-            for key, translation in zip(texts, results, strict=True)
-            if isinstance(translation, Translation)
-        }
+        return {key: translations[key] for key in texts if key in translations}
 
     @staticmethod
     def _content_source(content: Content) -> tuple[str, bool] | None:
@@ -446,29 +478,16 @@ class TranslationService:
         comment_units: dict[int, str] = {}
         comment_languages: dict[int, str] = {}
 
-        def collect_contents(source: Post, seen: set[int]) -> None:
-            if id(source) in seen:
-                return
-            seen.add(id(source))
+        for source in (post, *post.iter_referenced_posts()):
             for content in source.contents or ():
-                if isinstance(content, PostReferenceContent):
-                    collect_contents(content.post, seen)
-                elif extracted := self._content_source(content):
+                if extracted := self._content_source(content):
                     text, _ = extracted
                     units.setdefault(id(content), text)
                     source_languages.setdefault(id(content), source.language_code)
-
-        def collect_comments(comments: Iterable[Comment], seen: set[int]) -> None:
-            for comment in comments:
-                if id(comment) in seen:
-                    continue
-                seen.add(id(comment))
-                comment_units[id(comment)] = comment.text
-                comment_languages[id(comment)] = comment.language_code
-                collect_comments(comment.replies, seen)
-
-        collect_contents(post, set())
-        collect_comments(post.comments, set())
+            for thread in source.comments:
+                for comment in (thread, *thread.replies):
+                    comment_units.setdefault(id(comment), comment.text)
+                    comment_languages.setdefault(id(comment), comment.language_code)
         contents, (comments, _) = await asyncio.gather(
             self.translate_many(units, source_languages=source_languages),
             self.translate_comments(comment_units, source_languages=comment_languages),

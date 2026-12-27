@@ -2,7 +2,8 @@
 
 import asyncio
 from collections import OrderedDict
-from collections.abc import Awaitable, Callable, Iterable
+from collections.abc import Awaitable, Callable, Iterable, Iterator
+from contextlib import contextmanager
 from copy import deepcopy
 from dataclasses import dataclass
 from time import monotonic
@@ -88,7 +89,7 @@ class _CacheTable[K: _ScopedKey, V]:
         self._capacity = capacity
         self._entries: OrderedDict[K, tuple[float, V]] = OrderedDict()
         self._pending: dict[K, asyncio.Task[V]] = {}
-        self._tasks: set[asyncio.Task[V] | asyncio.Task[dict[K, V]]] = set()
+        self._tasks: set[asyncio.Task[object]] = set()
         self._closed = False
 
     async def get(
@@ -175,6 +176,9 @@ class _CacheTable[K: _ScopedKey, V]:
             )
             values.update(zip(pending, map(deepcopy, results), strict=True))
         return values
+
+    def detach_load(self, key: K) -> None:
+        self._pending.pop(key, None)
 
     def _finish_load(
         self, key: K, task: asyncio.Task[V], should_store: Callable[[V], bool] | None
@@ -308,6 +312,41 @@ class TranslationCache:
         self._table = _CacheTable[TranslationKey, Translation | None](
             ttl=ttl, capacity=capacity
         )
+        self._waiters: dict[TranslationKey, dict[asyncio.Task[object], int]] = {}
+
+    @contextmanager
+    def _waiting_for(self, keys: tuple[TranslationKey, ...]) -> Iterator[None]:
+        task = asyncio.current_task()
+        assert task is not None
+        # Check cancellation requests before the waiting coroutine unwinds.
+        cancellation_count = task.cancelling()
+        for key in keys:
+            self._waiters.setdefault(key, {})[task] = cancellation_count
+        try:
+            yield
+        finally:
+            for key in keys:
+                waiters = self._waiters[key]
+                del waiters[task]
+                if not waiters:
+                    del self._waiters[key]
+
+    def discard_if_unobserved(self, key: TranslationKey) -> bool:
+        """Detach a pending load if no live caller still needs the translation.
+
+        Args:
+            key: Translation key being considered for dispatch.
+
+        Returns:
+            Whether the request can omit this key.
+        """
+        if any(
+            task.cancelling() <= cancellation_count
+            for task, cancellation_count in self._waiters.get(key, {}).items()
+        ):
+            return False
+        self._table.detach_load(key)
+        return True
 
     async def get(
         self, key: TranslationKey, *, load: Callable[[], Awaitable[Translation | None]]
@@ -317,11 +356,12 @@ class TranslationCache:
         Failures and untranslatable results are not stored, so a later request
         can retry after the provider becomes available.
         """
-        return await self._table.get(
-            key,
-            load=load,
-            should_store=lambda value: value is not None,
-        )
+        with self._waiting_for((key,)):
+            return await self._table.get(
+                key,
+                load=load,
+                should_store=lambda value: value is not None,
+            )
 
     async def get_many(
         self,
@@ -341,11 +381,13 @@ class TranslationCache:
         Returns:
             Cached translations and the results of any started loads.
         """
-        return await self._table.get_many(
-            keys,
-            prepare_load=prepare_load,
-            should_store=lambda value: value is not None,
-        )
+        requested = tuple(dict.fromkeys(keys))
+        with self._waiting_for(requested):
+            return await self._table.get_many(
+                requested,
+                prepare_load=prepare_load,
+                should_store=lambda value: value is not None,
+            )
 
     async def aclose(self) -> None:
         """Clear entries and cancel outstanding translation requests."""
