@@ -1661,7 +1661,7 @@ async def test_card_translation_passes_translations_to_renderer(
         return_value=RenderedCard((card,), frozenset(), frozenset({id(content)}))
     )
     monkeypatch.setattr(sender.renderer, "render_card", render)
-    translation = Translation("你好世界", source_language="英文", language_code="en")
+    translation = Translation("你好世界", language_code="en")
     translate_post = AsyncMock(return_value={id(content): translation})
     monkeypatch.setattr(sender.service.translator, "translate_post", translate_post)
     event = Mock(send=AsyncMock(), chain_result=lambda segments: segments)

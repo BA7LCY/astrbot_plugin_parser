@@ -31,23 +31,6 @@
 <div class="meta">{{ text }}</div>
 {%- endmacro %}
 
-{% macro translation_tag(source_language) -%}
-{% if source_language in ("中文", "汉文") %}【含外文 · 已译】{% elif source_language %}【译自{{ source_language }}】{% else %}【译文】{% endif %}
-{%- endmacro %}
-
-{% macro translation_label_text(source_language) -%}
-<div class="translation-label">{{ translation_tag(source_language) }}</div>
-{%- endmacro %}
-
-{% macro translation_label(source_language) -%}
-<div class="translation-label">{{ translation_tag(source_language) }}</div>
-{%- endmacro %}
-
-{% macro translation_divider() -%}
-<div class="translation-divider">────────────────────</div>
-<div class="translation-label">【原文】</div>
-{%- endmacro %}
-
 {% macro post_stats(views, counts, view_label, device="") -%}
 <div class="meta post-stats">
     {%- if counts %}
@@ -122,10 +105,6 @@
 <div class="comment-body">{{ parts | join }}</div>
 {%- endmacro %}
 
-{% macro comment_translation(text, source_language) -%}
-<div class="comment-body translation"><div class="translation-label">{{ translation_tag(source_language) }}</div><div class="copy">{{ text }}</div></div>
-{%- endmacro %}
-
 {% macro gallery(entries, remaining) -%}
 <div class="gallery">
     {%- for src, moving in entries %}
@@ -158,35 +137,13 @@
 </section>
 {%- endmacro %}
 
-{% macro copy(text, summary, ai_summary=false, translation="", source_language="", mode="original") -%}
+{% macro copy(text, summary, ai_summary=false) -%}
 {% if ai_summary %}{{ metadata("AI 总结") }}{% endif %}
-{%- if translation and mode == "translation" -%}
-<div class="translation">
-    {{ translation_label_text(source_language) }}
-    <div class="copy{% if summary %} video-summary{% endif %}">{{ translation }}</div>
-</div>
-{%- elif translation and mode == "bilingual" -%}
-<div class="translation">
-    {{ translation_label_text(source_language) }}
-    <div class="copy{% if summary %} video-summary{% endif %}">{{ translation }}</div>
-</div>
-{{ translation_divider() }}
 <div class="copy{% if summary %} video-summary{% endif %}">{{ text }}</div>
-{%- else -%}
-<div class="copy{% if summary %} video-summary{% endif %}">{{ text }}</div>
-{%- endif -%}
 {%- endmacro %}
 
-{% macro copy_parts(parts, translated_parts=None, source_language="", mode="original") -%}
-{%- if translated_parts and mode == "translation" -%}
-<div class="translation"><div class="translation-label">{{ translation_tag(source_language) }}</div><div class="copy">{{ translated_parts | join }}</div></div>
-{%- elif translated_parts and mode == "bilingual" -%}
-<div class="translation"><div class="translation-label">{{ translation_tag(source_language) }}</div><div class="copy">{{ translated_parts | join }}</div></div>
-{{ translation_divider() }}
+{% macro copy_parts(parts) -%}
 <div class="copy">{{ parts | join }}</div>
-{%- else -%}
-<div class="copy">{{ parts | join }}</div>
-{%- endif -%}
 {%- endmacro %}
 
 {% macro markdown(html) -%}

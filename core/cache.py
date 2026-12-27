@@ -2,7 +2,7 @@
 
 import asyncio
 from collections import OrderedDict
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Iterable
 from copy import deepcopy
 from dataclasses import dataclass
 from time import monotonic
@@ -88,7 +88,7 @@ class _CacheTable[K: _ScopedKey, V]:
         self._capacity = capacity
         self._entries: OrderedDict[K, tuple[float, V]] = OrderedDict()
         self._pending: dict[K, asyncio.Task[V]] = {}
-        self._tasks: set[asyncio.Task[V]] = set()
+        self._tasks: set[asyncio.Task[V] | asyncio.Task[dict[K, V]]] = set()
         self._closed = False
 
     async def get(
@@ -100,27 +100,81 @@ class _CacheTable[K: _ScopedKey, V]:
     ) -> V:
         if self._closed:
             raise RuntimeError("Parser cache is closed")
-        if entry := self._entries.get(key):
-            expires, value = entry
-            if expires > monotonic():
-                self._entries.move_to_end(key)
-                return deepcopy(value)
-            del self._entries[key]
-
+        if entry := self._cached_entry(key):
+            return deepcopy(entry[1])
         task = self._pending.get(key)
         if task is None:
-
-            async def snapshot() -> V:
-                return deepcopy(await load())
-
-            task = asyncio.create_task(snapshot())
-            self._pending[key] = task
-            self._tasks.add(task)
-            task.add_done_callback(
-                lambda finished: self._finish_load(key, finished, should_store)
-            )
-
+            task = self._start_load(key, load, should_store)
         return deepcopy(await asyncio.shield(task))
+
+    def _cached_entry(self, key: K) -> tuple[float, V] | None:
+        if entry := self._entries.get(key):
+            if entry[0] > monotonic():
+                self._entries.move_to_end(key)
+                return entry
+            del self._entries[key]
+        return None
+
+    def _start_load(
+        self,
+        key: K,
+        load: Callable[[], Awaitable[V]],
+        should_store: Callable[[V], bool] | None,
+    ) -> asyncio.Task[V]:
+        async def snapshot() -> V:
+            return deepcopy(await load())
+
+        task = asyncio.create_task(snapshot())
+        self._pending[key] = task
+        self._tasks.add(task)
+        task.add_done_callback(
+            lambda finished: self._finish_load(key, finished, should_store)
+        )
+        return task
+
+    async def get_many(
+        self,
+        keys: Iterable[K],
+        *,
+        prepare_load: Callable[[list[K]], Callable[[], Awaitable[dict[K, V]]] | None],
+        should_store: Callable[[V], bool],
+    ) -> dict[K, V]:
+        if self._closed:
+            raise RuntimeError("Parser cache is closed")
+        values: dict[K, V] = {}
+        pending: dict[K, asyncio.Task[V]] = {}
+        missing: list[K] = []
+        for key in dict.fromkeys(keys):
+            if entry := self._cached_entry(key):
+                values[key] = deepcopy(entry[1])
+            elif task := self._pending.get(key):
+                pending[key] = task
+            else:
+                missing.append(key)
+
+        if missing and (load := prepare_load(missing)) is not None:
+
+            async def load_batch() -> dict[K, V]:
+                return await load()
+
+            batch = asyncio.create_task(load_batch())
+            self._tasks.add(batch)
+            batch.add_done_callback(self._tasks.discard)
+
+            async def get_value(key: K) -> V:
+                return (await asyncio.shield(batch))[key]
+
+            for key in missing:
+                pending[key] = self._start_load(
+                    key, lambda key=key: get_value(key), should_store
+                )
+
+        if pending:
+            results = await asyncio.gather(
+                *(asyncio.shield(task) for task in pending.values())
+            )
+            values.update(zip(pending, map(deepcopy, results), strict=True))
+        return values
 
     def _finish_load(
         self, key: K, task: asyncio.Task[V], should_store: Callable[[V], bool] | None
@@ -266,6 +320,30 @@ class TranslationCache:
         return await self._table.get(
             key,
             load=load,
+            should_store=lambda value: value is not None,
+        )
+
+    async def get_many(
+        self,
+        keys: Iterable[TranslationKey],
+        *,
+        prepare_load: Callable[
+            [list[TranslationKey]],
+            Callable[[], Awaitable[dict[TranslationKey, Translation | None]]] | None,
+        ],
+    ) -> dict[TranslationKey, Translation | None]:
+        """Resolve individual entries, preparing one load for uncached keys.
+
+        Args:
+            keys: Translation keys to resolve.
+            prepare_load: Prepare a loader for uncached keys, or skip those keys.
+
+        Returns:
+            Cached translations and the results of any started loads.
+        """
+        return await self._table.get_many(
+            keys,
+            prepare_load=prepare_load,
             should_store=lambda value: value is not None,
         )
 

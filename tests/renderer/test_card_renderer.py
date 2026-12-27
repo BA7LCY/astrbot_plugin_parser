@@ -656,24 +656,22 @@ def _translation_post():
         comments=[comment],
     )
     translations = {
-        id(post.contents[0]): Translation("你好世界", source_language="英文"),
-        id(post.contents[1]): Translation("正文", source_language="英文"),
-        id(quoted.contents[0]): Translation("引用内容", source_language="英文"),
-        id(comment): Translation("评论内容", source_language="英文"),
-        id(comment.replies[0]): Translation("回复内容", source_language="英文"),
+        id(post.contents[0]): Translation("你好世界", language_code="en"),
+        id(post.contents[1]): Translation("正文", language_code="en"),
+        id(quoted.contents[0]): Translation("引用内容", language_code="en"),
+        id(comment): Translation("评论内容", language_code="en"),
+        id(comment.replies[0]): Translation("回复内容", language_code="en"),
     }
     return post, translations
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("mode", ["bilingual", "translation", "original"])
-async def test_card_translation_modes_label_machine_translation(
-    make_parser_config, plugin_dir: Path, monkeypatch, mode
+async def test_card_translation_replaces_each_original_text(
+    make_parser_config, plugin_dir: Path, monkeypatch
 ):
     config = make_parser_config("x")
     config.font_path = plugin_dir / "resources" / "HYSongYunLangHeiW-1.ttf"
     config.logo_dir = plugin_dir / "views" / "parser" / "logos"
-    config.translate.card_mode = mode
     renderer = PostCardRenderer(config, ParserService(config))
     renderer.load_resources()
     post, translations = _translation_post()
@@ -688,28 +686,17 @@ async def test_card_translation_modes_label_machine_translation(
     assert rendered is not None
     markup = "".join(markups)
 
-    if mode == "original":
-        assert "Hello world" in markup
-        assert "Body text" in markup
-        assert "Quoted text" in markup
-        assert "Comment text" in markup
-        assert "Reply text" in markup
-        assert "机器翻译" not in markup
-        assert "译自" not in markup
-        assert "你好世界" not in markup
-        return
-
-    assert "译自英文" in markup
+    assert "译自" not in markup
     assert "机器翻译" not in markup
-    assert markup.count("译自英文") == 5
-    if mode == "bilingual":
-        for text in ("Hello world", "Body text", "Quoted text", "Comment text", "Reply text"):
-            assert text in markup
-    else:
-        for text in ("Hello world", "Body text", "Quoted text", "Comment text", "Reply text"):
-            assert text not in markup
-    for text in ("你好世界", "正文", "引用内容", "评论内容", "回复内容"):
-        assert text in markup
+    for original, translated in (
+        ("Hello world", "你好世界"),
+        ("Body text", "正文"),
+        ("Quoted text", "引用内容"),
+        ("Comment text", "评论内容"),
+        ("Reply text", "回复内容"),
+    ):
+        assert translated in markup
+        assert original not in markup
 
 
 @pytest.mark.asyncio
@@ -719,7 +706,6 @@ async def test_card_without_translations_keeps_original_only(
     config = make_parser_config("x")
     config.font_path = plugin_dir / "resources" / "HYSongYunLangHeiW-1.ttf"
     config.logo_dir = plugin_dir / "views" / "parser" / "logos"
-    config.translate.card_mode = "bilingual"
     renderer = PostCardRenderer(config, ParserService(config))
     renderer.load_resources()
     post, _ = _translation_post()
@@ -739,8 +725,20 @@ async def test_card_without_translations_keeps_original_only(
 
 
 @pytest.mark.asyncio
-async def test_card_labels_mixed_chinese_translation_as_foreign_terms(
-    make_parser_config, plugin_dir: Path, monkeypatch
+@pytest.mark.parametrize(
+    ("language_code", "label"),
+    [
+        ("zh", "含外文 · 已译"),
+        ("zh-Hant-TW", "译自 zh-Hant-TW"),
+        ("und", "译文"),
+    ],
+)
+async def test_card_translation_omits_source_language_label(
+    make_parser_config,
+    plugin_dir: Path,
+    monkeypatch,
+    language_code,
+    label,
 ):
     config = make_parser_config("x")
     config.font_path = plugin_dir / "resources" / "HYSongYunLangHeiW-1.ttf"
@@ -751,7 +749,8 @@ async def test_card_labels_mixed_chinese_translation_as_foreign_terms(
     post = Post(Platform("x", "X"), contents=[text])
     translations = {
         id(text): Translation(
-            "今天试用了 Cursor（AI 编辑器）", source_language="中文", language_code="zh"
+            "今天试用了 Cursor（AI 编辑器）",
+            language_code=language_code,
         )
     }
     markups = []
@@ -763,34 +762,14 @@ async def test_card_labels_mixed_chinese_translation_as_foreign_terms(
     rendered = await renderer.render_card(post, translations=translations)
     assert rendered is not None
     markup = "".join(markups)
-    assert "含外文 · 已译" in markup
-    assert "译自中文" not in markup
-    assert "Cursor（AI 编辑器）" in markup
-
-    # Traditional Chinese keeps「译自繁体中文」label.
-    trad_text = TextContent("這是繁體中文")
-    trad_post = Post(Platform("x", "X"), contents=[trad_text])
-    trad_markups = []
-    monkeypatch.setattr(
-        blitz_py,
-        "render_png",
-        lambda markup, **options: (trad_markups.append(markup), b"png")[1],
-    )
-    rendered_trad = await renderer.render_card(
-        trad_post,
-        translations={
-            id(trad_text): Translation(
-                "这是繁体中文", source_language="繁体中文", language_code="zh-Hant"
-            )
-        },
-    )
-    assert rendered_trad is not None
-    assert "【译自繁体中文】" in "".join(trad_markups)
+    assert f"【{label}】" not in markup
+    assert '<div class="copy">今天试用了 Cursor（AI 编辑器）</div>' in markup
 
 
 @pytest.mark.asyncio
-async def test_card_bilingual_shows_translation_above_divider_and_original(
-    make_parser_config, plugin_dir: Path, monkeypatch
+@pytest.mark.parametrize("title", ["", "Original body"])
+async def test_card_displays_translation_for_text_that_matches_title(
+    make_parser_config, plugin_dir: Path, monkeypatch, title
 ):
     config = make_parser_config("x")
     config.font_path = plugin_dir / "resources" / "HYSongYunLangHeiW-1.ttf"
@@ -798,7 +777,7 @@ async def test_card_bilingual_shows_translation_above_divider_and_original(
     renderer = PostCardRenderer(config, ParserService(config))
     renderer.load_resources()
     text = TextContent("Original body")
-    translation = Translation("译文内容", source_language="英文", language_code="en")
+    translation = Translation("译文内容", language_code="en")
     markups = []
     monkeypatch.setattr(
         blitz_py,
@@ -806,18 +785,17 @@ async def test_card_bilingual_shows_translation_above_divider_and_original(
         lambda markup, **options: (markups.append(markup), b"png")[1],
     )
     rendered = await renderer.render_card(
-        Post(Platform("x", "X"), contents=[text]),
+        Post(Platform("x", "X"), title=title, contents=[text]),
         translations={id(text): translation},
     )
     assert rendered is not None
     markup = "".join(markups)
-    assert (
-        markup.index("【译自英文】")
-        < markup.index("译文内容")
-        < markup.index("────────────────────")
-        < markup.index("【原文】")
-        < markup.index("Original body")
-    )
+    assert "Original body" not in markup
+    assert "【译自 en】" not in markup
+    if title:
+        assert "<h1>译文内容</h1>" in markup
+    else:
+        assert '<div class="copy">译文内容</div>' in markup
     assert "border-left" not in markup
 
 
@@ -838,8 +816,8 @@ async def test_card_translates_text_grouped_with_inline_sticker(
     after = TextContent("world")
     post = Post(Platform("x", "X"), contents=[before, sticker, after])
     translations = {
-        id(before): Translation("你好 ", source_language="英文", language_code="en"),
-        id(after): Translation("世界", source_language="英文", language_code="en"),
+        id(before): Translation("你好 ", language_code="en"),
+        id(after): Translation("世界", language_code="en"),
     }
     markups = []
     monkeypatch.setattr(
@@ -850,8 +828,7 @@ async def test_card_translates_text_grouped_with_inline_sticker(
     rendered = await renderer.render_card(post, translations=translations)
     assert rendered is not None
     markup = "".join(markups)
-    assert "【译自英文】" in markup
-    assert "你好 " in markup and "世界" in markup
-    assert "【原文】" in markup
-    assert "Hello " in markup and "world" in markup
-    assert "inline-sticker" in markup
+    assert "【译自 en】" not in markup
+    assert "Hello " not in markup and "world" not in markup
+    assert markup.index("你好 ") < markup.index('class="inline-sticker"')
+    assert markup.index('class="inline-sticker"') < markup.index("世界")

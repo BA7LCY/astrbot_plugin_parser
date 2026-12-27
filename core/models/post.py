@@ -88,6 +88,8 @@ class Comment:
     """原内容作者是否回复过这条评论"""
     translation: Translation | None = None
     """Machine translation for display; set on presentation copies only."""
+    language_code: str = ""
+    """Source language tag supplied for this comment."""
 
     @property
     def text(self) -> str:
@@ -159,6 +161,8 @@ class Post:
     """最近更新时间的 Unix 时间戳，单位为秒"""
     tags: tuple[str, ...] = ()
     """平台提供的作品标签，按来源顺序排列"""
+    language_code: str = ""
+    """Source language tag supplied for the post body."""
     contents: list[Content] | None = field(default_factory=list, repr=False)
     """按原顺序排列的正文，None 表示尚未加载"""
     duration: int | None = None
