@@ -669,11 +669,17 @@ button:disabled { opacity: .55; cursor: default; }
 }
 .comment-detail { display: inline-flex; align-items: center; gap: 4px; }
 .comment-detail svg { width: 12px; height: 12px; }
-.comment-pictures { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+.comment-pictures {
+  container-type: inline-size;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 8px;
+}
 .comment-pictures > .item { max-width: 100%; }
 .comment-pictures .media { margin: 0; }
-.comment-pictures .media img { max-width: min(100%, 216px); max-height: 180px; }
-.comment-pictures > .item:only-child .media img { max-width: min(100%, 420px); max-height: 350px; }
+.comment-pictures .media img { max-width: min(100cqi, 216px); max-height: 180px; }
+.comment-pictures > .item:only-child .media img { max-width: min(100cqi, 420px); max-height: 350px; }
 .comment-pictures .status { margin: 0; font-size: 12px; }
 .comment-sticker { width: auto; height: 1.35em; vertical-align: middle; }
 .comment-sticker-block .media { margin: 5px 0; }

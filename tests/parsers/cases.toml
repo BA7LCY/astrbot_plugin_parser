@@ -279,6 +279,16 @@ url = "https://isee.weishi.qq.com/ws/app-pages/share/index.html?wxplay=1&id=7BHJ
 desc = "植物大战僵尸吧公开帖子《轨道读本提要 V3.0》。"
 url = "https://tieba.baidu.com/p/5288403187"
 
+[tieba.image_thread]
+desc = "贴吧图文帖。"
+url = "https://tieba.baidu.com/p/11057962847"
+media = "img"
+
+[tieba.wallpaper_gallery]
+desc = "贴吧桌面壁纸分享，检查图集顺序和逐张下载。"
+url = "https://tieba.baidu.com/p/11005795100"
+media = "img"
+
 [fanqie.book]
 desc = "番茄小说公开作品详情。"
 url = "https://fanqienovel.com/page/7593728930708737086"
