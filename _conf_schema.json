@@ -1526,9 +1526,21 @@
                         "type": "bool",
                         "default": true
                     },
+                    "allow_private": {
+                        "description": "允许解析私密群组和频道",
+                        "hint": "默认关闭。开启后，所有能使用解析功能的人都能通过 t.me/c/ 链接读取登录账号有权访问的消息，群聊里也能用。请只在可信环境开启。",
+                        "type": "bool",
+                        "default": false
+                    },
+                    "respect_single_param": {
+                        "description": "按 ?single 只取相册中的一条",
+                        "hint": "默认解析整个相册。开启后，链接带 ?single 时只取指定消息。",
+                        "type": "bool",
+                        "default": false
+                    },
                     "api_id": {
                         "description": "Telegram API ID",
-                        "hint": "可选；下载 >10MB 大视频或扫码登录时必填（在 my.telegram.org 申请）",
+                        "hint": "网页预览无需填写。使用 Telethon 时和 API Hash 一起填写，可在 my.telegram.org 申请。",
                         "type": "string",
                         "default": ""
                     },
@@ -1540,7 +1552,7 @@
                     },
                     "cookies": {
                         "description": "Telethon StringSession",
-                        "hint": "可选；可通过「扫码登录 Telegram」自动写入，用于下载 >10MB 视频与私密频道",
+                        "hint": "可通过「扫码登录 Telegram」写入。已开启两步验证的账号请手动填写有效的 StringSession，不要分享给他人。",
                         "type": "string",
                         "default": ""
                     }
@@ -1793,7 +1805,9 @@
                 "use_proxy": true,
                 "api_id": "",
                 "api_hash": "",
-                "cookies": ""
+                "cookies": "",
+                "allow_private": false,
+                "respect_single_param": false
             }
         ]
     }

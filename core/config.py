@@ -121,6 +121,8 @@ class ParserItem(ConfigNode):
     nsfw: str | None
     api_id: str | int | None
     api_hash: str | None
+    allow_private: bool | None
+    respect_single_param: bool | None
 
     @property
     def name(self) -> str:

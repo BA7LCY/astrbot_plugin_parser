@@ -573,3 +573,19 @@ url = "https://t.me/telegram/1"
 [telegram.public_single]
 desc = "带 single 参数的公开帖子链接。"
 url = "https://t.me/s/telegram/2?single"
+
+[telegram.photo]
+desc = "Telegram 官方频道的图文帖。"
+url = "https://t.me/telegram/457"
+media = "img"
+live = true
+
+[telegram.video]
+desc = "网页预览含播放器兼容提示的公开视频。"
+url = "https://t.me/telegram/459"
+media = "video"
+live = true
+
+[telegram.preview]
+desc = "带 single 参数的网页预览链接。"
+url = "https://t.me/s/telegram/457?single"
