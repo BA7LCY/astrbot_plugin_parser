@@ -12,6 +12,7 @@ import time
 from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager, suppress
 from datetime import datetime
+from itertools import product
 from pathlib import Path
 from typing import Any, ClassVar
 from urllib.parse import parse_qs
@@ -111,24 +112,29 @@ _RESERVED_CHANNELS = frozenset(
 _RESERVED_PATTERN = "|".join(sorted(_RESERVED_CHANNELS, key=len, reverse=True))
 _END_BOUNDARY_CHARS = r"\s<>\"'\]\)}.,!?:;，。！？；、#）】【》」』”’"
 
-_PUBLIC_POST_RE = (
+_POST_RE = (
     r"(?i)(?<![A-Za-z0-9_.@/%-])(?:https?://)?(?:t\.me|telegram\.me|telegram\.dog)/"
-    rf"(?:s/)?(?!(?:{_RESERVED_PATTERN})/)"
-    r"(?P<channel>(?a:[A-Za-z][A-Za-z0-9_]{3,31}))"
+    r"(?:c/(?P<chat_id>[1-9][0-9]{0,18})"
+    rf"|(?:s/)?(?!(?:{_RESERVED_PATTERN})/)(?P<channel>(?a:[A-Za-z][A-Za-z0-9_]{{3,31}})))"
     r"(?:/(?P<topic_id>[1-9][0-9]{0,12}))?"
     r"/(?P<msg_id>[1-9][0-9]{0,12})"
     rf"(?:/?(?:\?(?P<query>[^{_END_BOUNDARY_CHARS}]*))?)"
     rf"(?=$|[{_END_BOUNDARY_CHARS}])"
 )
 
-_PRIVATE_POST_RE = (
-    r"(?i)(?<![A-Za-z0-9_.@/%-])(?:https?://)?(?:t\.me|telegram\.me|telegram\.dog)/"
-    r"c/(?P<chat_id>[1-9][0-9]{0,18})"
-    r"(?:/(?P<topic_id>[1-9][0-9]{0,12}))?"
-    r"/(?P<msg_id>[1-9][0-9]{0,12})"
-    rf"(?:/?(?:\?(?P<query>[^{_END_BOUNDARY_CHARS}]*))?)"
-    rf"(?=$|[{_END_BOUNDARY_CHARS}])"
-)
+
+def _handle_telegram_links(func):
+    # The shared router checks a literal keyword before running the regex.
+    # Keep existing keys first. Mixed-case hosts only need a suffix hint,
+    # since the regex still requires a full Telegram hostname.
+    for host in ("t.me", "telegram.me", "telegram.dog"):
+        handle(f"{host}/", _POST_RE)(func)
+        handle(f"{host}/c/", _POST_RE)(func)
+    for suffix in ("me", "dog"):
+        for letters in product(*((c, c.upper()) for c in suffix)):
+            handle(f".{''.join(letters)}/", _POST_RE)(func)
+    return func
+
 
 _BG_URL_RE = re.compile(
     r"url\(\s*['\"]?(https?://[^'\")\s]+)['\"]?\s*\)", re.IGNORECASE
@@ -494,17 +500,6 @@ class TelegramParser(BaseParser):
         self.login_flow = qr_login.run
         self.check_login = qr_login.check
 
-    def accepts_message(self, match: re.Match[str]) -> bool:
-        """Ignore disabled private links before chat arbitration or reactions."""
-        return (
-            not self.is_private_post(match)
-            or getattr(self.mycfg, "allow_private", False) is True
-        )
-
-    def is_private_post(self, match: re.Match[str]) -> bool:
-        """Recheck private access and membership for every request."""
-        return "chat_id" in match.re.groupindex
-
     @property
     def _respect_single_param(self) -> bool:
         return getattr(self.mycfg, "respect_single_param", False) is True
@@ -568,37 +563,23 @@ class TelegramParser(BaseParser):
             else:
                 self._download_locks[key] = (cur_lock, cur_refs - 1)
 
-    @handle("telegram.dog/c/", _PRIVATE_POST_RE)
-    @handle("telegram.me/c/", _PRIVATE_POST_RE)
-    @handle("t.me/c/", _PRIVATE_POST_RE)
-    async def _parse_private_post(self, searched: re.Match[str]) -> Post:
-        chat_id = int(searched.group("chat_id"))
-        topic_id = searched.group("topic_id")
+    @_handle_telegram_links
+    async def _parse_post(self, searched: re.Match[str]) -> Post:
         msg_id = int(searched.group("msg_id"))
         single = _has_single_flag(searched.group("query"))
-        url = (
-            f"https://t.me/c/{chat_id}/{topic_id}/{msg_id}"
-            if topic_id
-            else f"https://t.me/c/{chat_id}/{msg_id}"
-        )
-        return await self.parse_private_post(chat_id, msg_id, url=url, single=single)
-
-    @handle("telegram.dog/", _PUBLIC_POST_RE)
-    @handle("telegram.me/", _PUBLIC_POST_RE)
-    @handle("t.me/", _PUBLIC_POST_RE)
-    async def _parse_public_post(self, searched: re.Match[str]) -> Post:
+        topic = searched.group("topic_id")
+        path = f"{topic}/{msg_id}" if topic else str(msg_id)
+        if chat_id := searched.group("chat_id"):
+            return await self.parse_private_post(
+                int(chat_id),
+                msg_id,
+                url=f"https://t.me/c/{chat_id}/{path}",
+                single=single,
+            )
         channel = searched.group("channel")
-        if channel.lower() in _RESERVED_CHANNELS:
-            raise ParseException(f"不支持的 Telegram 路径: {channel}")
-        topic_id = searched.group("topic_id")
-        msg_id = int(searched.group("msg_id"))
-        single = _has_single_flag(searched.group("query"))
-        url = (
-            f"https://t.me/{channel}/{topic_id}/{msg_id}"
-            if topic_id
-            else f"https://t.me/{channel}/{msg_id}"
+        return await self.parse_public_post(
+            channel, msg_id, url=f"https://t.me/{channel}/{path}", single=single
         )
-        return await self.parse_public_post(channel, msg_id, url=url, single=single)
 
     async def _fetch_embed_html(
         self, channel: str, msg_id: int, *, single: bool

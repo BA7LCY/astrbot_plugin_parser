@@ -32,32 +32,76 @@ async def tg(make_parser_config):
 
 
 @pytest.mark.asyncio
-async def test_private_policy_and_cache(tg):
+async def test_private_links_require_explicit_opt_in(tg):
     parser, service = tg
-    link = "https://t.me/c/12345/9/28"
-    client = NS(
-        get_entity=AsyncMock(return_value=NS(id=12345, megagroup=True, title="Test")),
-        get_messages=AsyncMock(return_value=NS(id=28, message="private")),
-    )
-    parser.tg_pool.get_client.return_value = client
     for setting in (None, False, "false", 1):
         parser.mycfg.allow_private = setting
-        with pytest.raises(ParseException):
-            await service.parse_url(link)
-    before = AsyncMock(return_value=True)
-    assert (
-        await service.parse_message(link, "demo:GroupMessage:1", before_parse=before)
-        is None
-    )
-    before.assert_not_awaited()
+        for link in ("https://t.me/c/12345/28", "https://TeLeGram.DoG/C/12345/9/28"):
+            with pytest.raises(ParseException, match="已关闭"):
+                await service.parse_url(link)
+            with pytest.raises(ParseException, match="已关闭"):
+                await service.parse_message(link, "demo:GroupMessage:1")
     parser.tg_pool.get_client.assert_not_awaited()
-    parser.mycfg.allow_private = True
-    assert (await service.parse_message(link, "demo:GroupMessage:1")).url == link
-    client.get_entity.assert_awaited_once_with(-1000000012345)
-    parser.mycfg.allow_private = False
+
+
+@pytest.mark.asyncio
+async def test_private_cache_after_account_change_and_reload(make_parser_config):
+    link = "https://t.me/c/12345/9/28"
+    cfg = make_parser_config("telegram", allow_private=True, cookies="first")
+    cfg.parser.enabled_platforms = lambda: ["telegram"]
+    client = NS(
+        get_entity=AsyncMock(return_value=NS(id=12345, megagroup=True, title="Test")),
+        get_messages=AsyncMock(
+            side_effect=[
+                NS(id=28, message="first account"),
+                NS(id=28, message="second account"),
+            ]
+        ),
+    )
+    service = ParserService(cfg)
+    await service.initialize()
+    try:
+        parser = service.get_parser("telegram")
+        parser.tg_pool.get_client = AsyncMock(return_value=client)
+        first = await service.parse_message(link, "demo:GroupMessage:1")
+        assert first.url == link and first.contents[0].text == "first account"
+        client.get_entity.assert_awaited_once_with(-1000000012345)
+        assert service.set_platform_cookies("telegram", "second")
+        second = await service.parse_url(link, platform_name="telegram")
+        assert second.contents[0].text == "second account"
+    finally:
+        await service.terminate()
+
+    # Saving the plugin settings in AstrBot rebuilds the service and its cache.
+    cfg.parser.telegram.allow_private = False
+    reloaded = ParserService(cfg)
+    await reloaded.initialize()
+    try:
+        parser = reloaded.get_parser("telegram")
+        parser.tg_pool.get_client = AsyncMock(return_value=client)
+        with pytest.raises(ParseException, match="已关闭"):
+            await reloaded.parse_url(link, platform_name="telegram")
+        parser.tg_pool.get_client.assert_not_awaited()
+    finally:
+        await reloaded.terminate()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "url",
+    [
+        "https://example.me/telegram/123",
+        "https://nottelegram.dog/demo/123",
+        "https://example.test/t.me/telegram/123",
+        "https://t.me.example.org/telegram/123",
+        "https://TeLeGraM.Me/SELF/123",
+    ],
+)
+async def test_telegram_host_filter_rejects_unrelated_links(tg, url):
+    parser, service = tg
+    assert service._match_text(url) is None
     with pytest.raises(ParseException):
-        await service.parse_url(link, platform_name="telegram")
-    client.get_messages.assert_awaited_once()
+        parser.search_url(url)
 
 
 @pytest.mark.asyncio
