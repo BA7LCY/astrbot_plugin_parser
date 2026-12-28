@@ -111,6 +111,12 @@
                 ],
                 "default": "smart"
             },
+            "attach_images": {
+                "description": "附发图片",
+                "hint": "发送信息卡时，同时附发正文图片。",
+                "type": "bool",
+                "default": false
+            },
             "card_page_height": {
                 "description": "信息卡分页高度",
                 "hint": "信息卡的目标单页高度（像素）。整卡过高时优先拆出评论区，正文过高时按内容块分页。",

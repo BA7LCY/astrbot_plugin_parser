@@ -282,6 +282,7 @@ class MessageSender:
         covered_content_ids: frozenset[int] = frozenset(),
         covered_images: frozenset[MediaSource] = frozenset(),
         attachment_images: set[int] | None = None,
+        attached_image_paths: set[Path] | None = None,
         post_cover: MediaSource | None = None,
     ) -> list[BaseMessageComponent]:
         """Build chat segments in send order, skipping failed attachments.
@@ -292,6 +293,7 @@ class MessageSender:
             covered_content_ids: Components whose text is already visible in a card.
             covered_images: Media already visible in an information card.
             attachment_images: Image entries selected for independent delivery.
+            attached_image_paths: Paths of image attachments already prepared for this post.
             post_cover: Cover to use when the selected video has no usable cover.
 
         Returns:
@@ -366,6 +368,7 @@ class MessageSender:
                             and cont.source in covered_images
                             and id(cont) not in attachment_images
                         ),
+                        attached_image_paths=attached_image_paths,
                         post_cover=post_cover,
                     )
                 )
@@ -381,6 +384,7 @@ class MessageSender:
         *,
         text_in_card: bool,
         image_in_card: bool,
+        attached_image_paths: set[Path] | None,
         post_cover: MediaSource | None,
     ) -> list[BaseMessageComponent]:
         description = ""
@@ -402,10 +406,18 @@ class MessageSender:
         path = update.path
         error = update.error
         if path is not None:
+            if (
+                isinstance(item, ImageContent)
+                and attached_image_paths is not None
+                and path in attached_image_paths
+            ):
+                return caption
             try:
                 segment = await self._media_segment(item, path, event)
                 if isinstance(item, ImageContent):
                     sent_images.add(item.source)
+                    if attached_image_paths is not None:
+                        attached_image_paths.add(path)
                 return [segment, *caption]
             except Exception as exc:
                 logger.exception("Failed to prepare parser media segment for %s", path)
@@ -779,6 +791,9 @@ class MessageSender:
             else list(self._sections(contents))
         )
         chains: list[list[BaseMessageComponent]] = []
+        attached_image_paths: set[Path] | None = (
+            set() if self.cfg.send.attach_images else None
+        )
         for index, section in enumerate(sections):
             first = index == 0
             last = index == len(sections) - 1
@@ -804,6 +819,7 @@ class MessageSender:
                     preview_post,
                     markdown.file if first and markdown is not None else None,
                     full_media_card=full_media_card,
+                    attached_image_paths=attached_image_paths,
                 )
             )
         if not chains:
@@ -930,6 +946,7 @@ class MessageSender:
         markdown_file: File | None,
         *,
         full_media_card: bool,
+        attached_image_paths: set[Path] | None,
     ) -> list[list[BaseMessageComponent]]:
         contents = post.contents or []
         single_media = self._single_media(contents)
@@ -970,6 +987,12 @@ class MessageSender:
         ids = card.content_ids if card else frozenset()
         delivery = list(iter_chat_contents(post, describe_reference=not card))
         items, attachment_images = await self._prepare_contents(delivery)
+        if card and attached_image_paths is not None:
+            attachment_images.update(
+                id(item)
+                for item in items
+                if isinstance(item, ImageContent) and item.source in card.images
+            )
         if markdown_file is not None:
             attachment_images.update(
                 id(item) for item in contents if isinstance(item, ImageContent)
@@ -989,6 +1012,7 @@ class MessageSender:
             covered_content_ids=ids,
             covered_images=card.images if card else frozenset(),
             attachment_images=attachment_images,
+            attached_image_paths=attached_image_paths,
             post_cover=post.cover.source if post.cover else None,
         )
         if not card and (

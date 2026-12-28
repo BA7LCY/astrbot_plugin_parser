@@ -243,6 +243,7 @@ async def test_image_description_survives_missing_media_and_is_sent_once(
     image_available,
 ):
     config = make_parser_config("bilibili")
+    config.send.attach_images = True
     config.send.show_download_fail_tip = False
     config.font_path = plugin_dir / "resources" / "HYSongYunLangHeiW-1.ttf"
     config.logo_dir = plugin_dir / "views" / "parser" / "logos"
@@ -281,13 +282,17 @@ async def test_image_description_survives_missing_media_and_is_sent_once(
 
     segments = [item for sent in event.send.await_args_list for item in sent.args[0]]
     if card_available:
-        (card,) = segments
+        card, *attachments = segments
         assert isinstance(card, Image)
         (html,) = markup
         assert html.count("Image caption") == 1
         assert html.index("Before") < html.index("Image caption") < html.index("After")
         if image_available:
             assert html.index('class="media"') < html.index("Image caption")
+            (picture,) = attachments
+            assert isinstance(picture, Image) and picture.file == image_path.as_uri()
+        else:
+            assert not attachments
         assert "Alternative text" not in html
     else:
         assert [item.text for item in segments if isinstance(item, Plain)] == [
@@ -768,13 +773,15 @@ async def test_sender_prepares_live_photo_video_from_original_gallery(
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("card_state", ["rendered", "failed"])
+@pytest.mark.parametrize("card_state", ["enabled", "default", "failed"])
 async def test_card_contains_body_and_photo_and_sends_video_after(
     make_parser_config, monkeypatch, tmp_path, plugin_dir, card_state
 ):
     config = make_parser_config("bilibili")
     config.font_path = plugin_dir / "resources" / "HYSongYunLangHeiW-1.ttf"
     config.logo_dir = plugin_dir / "views" / "parser" / "logos"
+    if card_state == "enabled":
+        config.send.attach_images = True
     sender = _make_sender(config)
     event = Mock(send=AsyncMock(), chain_result=lambda segments: segments)
     video_path = tmp_path / "video.mp4"
@@ -804,15 +811,21 @@ async def test_card_contains_body_and_photo_and_sends_video_after(
     assert await sender.send_post(event, result)
 
     chains = [call.args[0] for call in event.send.call_args_list]
-    first_chain, (video_segment,) = chains
+    first_chain, *attachments, (video_segment,) = chains
     assert (
         isinstance(video_segment, Video) and video_segment.file == video_path.as_uri()
     )
-    if card_state == "rendered":
+    if card_state != "failed":
         (card,) = first_chain
         assert isinstance(card, Image)
         event.track_temporary_local_file.assert_called_once()
+        if card_state == "enabled":
+            [(still,)] = attachments
+            assert isinstance(still, Image) and still.file == photo_path.as_uri()
+        else:
+            assert not attachments
     else:
+        assert not attachments
         lead, still, trailing, note = first_chain
         assert isinstance(still, Image) and still.file == photo_path.as_uri()
         assert [item.text for item in (lead, trailing, note)] == [
@@ -821,6 +834,64 @@ async def test_card_contains_body_and_photo_and_sends_video_after(
             link.text,
         ]
         event.track_temporary_local_file.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_attach_images_only_sends_body_images_once(
+    make_parser_config, monkeypatch, tmp_path
+):
+    config = make_parser_config("bilibili")
+    config.send.attach_images = True
+    sender = _make_sender(config)
+    event = Mock(send=AsyncMock(), chain_result=lambda segments: segments)
+    card_path = tmp_path / "card.png"
+    first = tmp_path / "first.png"
+    second = tmp_path / "second.png"
+    cover = tmp_path / "cover.png"
+    for path in (card_path, first, second, cover):
+        with PILImage.new("RGB", (8, 8)) as image:
+            image.save(path)
+
+    text = TextContent("Body before the gallery")
+    inline_image = ImageContent(MediaSource.from_path(first))
+    cover_image = ImageContent(MediaSource.from_path(cover))
+    post = Post(
+        Platform("bilibili", "Bilibili"),
+        cover=cover_image,
+        contents=[
+            text,
+            inline_image,
+            GalleryContent(
+                (
+                    ImageContent(MediaSource.from_path(first)),
+                    ImageContent(MediaSource.from_path(second)),
+                )
+            ),
+            TextContent("Body after the gallery"),
+            ImageContent(MediaSource.from_path(second)),
+        ],
+    )
+    monkeypatch.setattr(
+        sender.renderer,
+        "render_card",
+        AsyncMock(
+            return_value=RenderedCard(
+                (card_path,),
+                frozenset({inline_image.source, cover_image.source}),
+                frozenset({id(text)}),
+            )
+        ),
+    )
+
+    assert await sender.send_post(event, post)
+
+    images = [
+        segment.file
+        for call in event.send.await_args_list
+        for segment in call.args[0]
+        if isinstance(segment, Image)
+    ]
+    assert images == [path.as_uri() for path in (card_path, first, second)]
 
 
 @pytest.mark.asyncio
