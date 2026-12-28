@@ -297,6 +297,14 @@ url = "https://fanqienovel.com/page/7593728930708737086"
 desc = "番茄小说公开章节详情。"
 url = "https://fanqienovel.com/reader/7593728952833688126"
 
+[hongguo.series]
+desc = "《谁把我仙侠游戏退出键扣了3D版第六季》官网详情页，默认解析第 1 集。"
+url = "https://hongguoduanju.com/detail?series_id=7709868517012540478"
+
+[hongguo.short_link]
+desc = "《凡人百世书第七季》红果分享短链，解析第 1 集。"
+url = "https://novelquickapp.com/s/P-6PsHeJXz8/"
+
 [toutiao.article]
 desc = "今日头条公开文章。"
 url = "https://m.toutiao.com/article/6863086363596554759/"

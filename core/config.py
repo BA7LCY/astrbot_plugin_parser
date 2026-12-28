@@ -133,6 +133,7 @@ class ParserConfig(ConfigNodeContainer):
     bilibili: ParserItem
     douyin: ParserItem
     fanqie: ParserItem
+    hongguo: ParserItem
     github: ParserItem
     instagram: ParserItem
     kuaishou: ParserItem

@@ -11,6 +11,7 @@ from .fanqie import FanqieParser
 from .gitee import GiteeParser
 from .github import GitHubParser
 from .gitlab import GitLabParser
+from .hongguo import HongguoParser
 from .hupu import HupuParser
 from .instagram import InstagramParser
 from .kuaishou import KuaiShouParser
@@ -46,6 +47,7 @@ __all__ = [
     "BilibiliParser",
     "DouyinParser",
     "FanqieParser",
+    "HongguoParser",
     "GitHubParser",
     "InstagramParser",
     "KuaiShouParser",

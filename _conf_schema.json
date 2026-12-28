@@ -965,6 +965,27 @@
                     }
                 }
             },
+            "hongguo": {
+                "name": "红果",
+                "items": {
+                    "enable": {
+                        "description": "启用",
+                        "type": "bool",
+                        "default": false
+                    },
+                    "use_proxy": {
+                        "description": "使用代理",
+                        "type": "bool",
+                        "default": false
+                    },
+                    "cookies": {
+                        "description": "Cookies",
+                        "hint": "可选，手填红果网页版 Cookie。",
+                        "type": "text",
+                        "default": ""
+                    }
+                }
+            },
             "toutiao": {
                 "name": "今日头条",
                 "items": {
@@ -1601,6 +1622,12 @@
             },
             {
                 "__template_key": "fanqie",
+                "enable": false,
+                "use_proxy": false,
+                "cookies": ""
+            },
+            {
+                "__template_key": "hongguo",
                 "enable": false,
                 "use_proxy": false,
                 "cookies": ""
