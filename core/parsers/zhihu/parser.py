@@ -50,6 +50,7 @@ from .models import (
     VideoEntry,
 )
 from .request import ZhihuClient
+from .search import MAX_PAGE_SIZE, search_posts
 
 __all__ = ["ZhihuParser"]
 
@@ -94,6 +95,33 @@ class ZhihuParser(BaseParser):
         self.ytdlp = YtDlpDownloader(
             config, headers=self.headers, proxy=self.proxy or None
         )
+
+    async def search(
+        self, keyword: str, *, page: int = 1, count: int = 10
+    ) -> list[Post]:
+        """搜索知乎公开内容。
+
+        Args:
+            keyword: 搜索关键词。
+            page: 从 1 开始的页码。
+            count: 期望返回的条数；接口每页最多返回 20 条。
+
+        Returns:
+            按接口顺序去重后的回答、文章、问题和想法候选，候选正文为 None。
+
+        Raises:
+            LoginRequiredError: 未配置知乎网页版 Cookie，或 Cookie 已失效。
+            ContentUnavailableError: 搜索请求失败或返回无效数据。
+        """
+        keyword = keyword.strip()
+        if not keyword or count <= 0:
+            return []
+        page = max(page, 1)
+        limit = min(count, MAX_PAGE_SIZE)
+        state = await self._client.search(
+            keyword, offset=(page - 1) * limit, limit=limit
+        )
+        return search_posts(state, platform=self.platform, downloader=self.downloader)
 
     @handle(
         "zhuanlan.zhihu.com/p/",

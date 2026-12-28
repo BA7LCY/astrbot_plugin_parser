@@ -4,16 +4,16 @@ import json
 import re
 from collections.abc import Callable
 from dataclasses import dataclass
-from urllib.parse import urlsplit
+from urllib.parse import quote, urlencode, urlsplit
 
 from bs4 import BeautifulSoup
 from curl_cffi.requests import AsyncSession, BrowserTypeLiteral, RequestsError
 
 from astrbot.api import logger
 
-from ...exception import LoginRequiredError, ParseException
+from ...exception import ContentUnavailableError, LoginRequiredError, ParseException
 from ...utils.cookie import CookieJar
-from .common import ARTICLE_BASE_URL, BASE_URL
+from .common import ARTICLE_BASE_URL, BASE_URL, SEARCH_PATH
 from .models import Page
 
 
@@ -22,6 +22,24 @@ class Response:
     status: int
     url: str
     text: str
+
+
+def _search_login_required(status: int, data: dict) -> bool:
+    """Check whether a search_v3 response asks the visitor to log in.
+
+    Args:
+        status: HTTP status code returned by Zhihu.
+        data: Decoded JSON payload.
+
+    Returns:
+        Whether the response reports missing, invalid, or rejected credentials.
+    """
+    error = data.get("error")
+    if isinstance(error, dict) and (
+        error.get("need_login") or error.get("code") in (10003, 40352, 40353)
+    ):
+        return True
+    return status in (401, 403)
 
 
 class ZhihuClient:
@@ -46,6 +64,74 @@ class ZhihuClient:
         self._cookies = cookie_jar
         self._proxy = proxy
         self._timeout = timeout
+
+    async def search(self, keyword: str, *, offset: int, limit: int) -> Page:
+        """搜索知乎内容并读取 search_v3 页面数据。
+
+        Args:
+            keyword: 搜索关键词。
+            offset: 从 0 开始的结果偏移量。
+            limit: 本次请求的条数。
+
+        Returns:
+            包含 data 列表并通过校验的页面状态。
+
+        Raises:
+            LoginRequiredError: 未配置知乎网页版 Cookie，或 Cookie 已失效。
+            ContentUnavailableError: 搜索请求失败或响应无效。
+        """
+        query = urlencode(
+            {
+                "t": "general",
+                "q": keyword,
+                "correction": 1,
+                "offset": offset,
+                "limit": limit,
+            }
+        )
+        url = f"{BASE_URL}{SEARCH_PATH}?{query}"
+        if not self._cookies.get_cookie_header_for_url(url):
+            raise LoginRequiredError("知乎搜索需要配置知乎网页版 Cookie")
+        referer = f"{BASE_URL}/search?type=content&q={quote(keyword, safe='')}"
+        last_error: Exception | None = None
+        login_required = False
+        for browser, base_headers in self._profiles:
+            headers = self._request_headers(url, base_headers, json_endpoint=True)
+            headers["referer"] = referer
+            headers["x-requested-with"] = "fetch"
+            try:
+                response = await self._get(url, headers, browser)
+            except RequestsError as exc:
+                last_error = exc
+                logger.debug(f"Zhihu search {browser} request failed: {exc!r}")
+                continue
+            if response.status in (301, 302, 303, 307, 308) or "/signin" in (
+                response.url
+            ):
+                login_required = True
+                continue
+            try:
+                data = json.loads(response.text)
+            except (ValueError, RecursionError) as exc:
+                last_error = exc
+                logger.debug(f"Zhihu search {browser} response invalid: {exc!r}")
+                continue
+            if not isinstance(data, dict):
+                last_error = ParseException("知乎搜索返回数据无效")
+                continue
+            if _search_login_required(response.status, data):
+                login_required = True
+                continue
+            if response.status >= 400:
+                last_error = ParseException(f"知乎搜索返回 HTTP {response.status}")
+                continue
+            if isinstance(data.get("data"), list):
+                return Page(data, headers, browser)
+            last_error = ParseException("知乎搜索返回数据无效")
+
+        if login_required:
+            raise LoginRequiredError("知乎搜索需要有效的知乎网页版 Cookie，请重新配置")
+        raise ContentUnavailableError("知乎搜索暂不可用") from last_error
 
     async def fetch(
         self,

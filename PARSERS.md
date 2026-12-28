@@ -76,7 +76,9 @@ WebUI 按页码续载帖子评论，每页保留接口自带的楼中楼。
 
 WebUI 按知乎返回的续页位置加载文章、回答和问题的一级评论。
 
-实现见 [zhihu/](core/parsers/zhihu/)。测试见 [解析](tests/parsers/zhihu/test_parser.py)、[登录](tests/parsers/zhihu/test_login.py)。
+支持需要登录的关键词搜索。使用 `知乎搜索 <关键词>` 或在插件 WebUI 选择知乎，复用平台配置的知乎网页版 Cookie 请求 `search_v3` 接口。候选按接口顺序去重，包含回答、文章、问题和想法，提供标题、摘要、作者、封面、发布时间和互动数；选中后按对应链接解析。
+
+实现见 [zhihu/](core/parsers/zhihu/)。测试见 [解析](tests/parsers/zhihu/test_parser.py)、[登录](tests/parsers/zhihu/test_login.py)、[搜索](tests/parsers/zhihu/test_search.py)。
 
 ## QQ空间
 
