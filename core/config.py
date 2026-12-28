@@ -229,6 +229,7 @@ class TranslateConfig(ConfigNode):
     enable: bool
     card_auto: bool
     target_language: str
+    foreign_ratio: float
     provider_id: str
     timeout: int
     max_concurrency: int
