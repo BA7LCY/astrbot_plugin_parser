@@ -64,6 +64,7 @@ def make_parser_config(tmp_path: Path, plugin_dir: Path) -> Callable[..., Plugin
                 card_page_height=1760,
                 markdown_threshold=3000,
                 single_media_mode="smart",
+                attach_images=schema["send"]["items"]["attach_images"]["default"],
                 forward_threshold=4,
                 forward_batch_size=10,
                 show_download_fail_tip=True,

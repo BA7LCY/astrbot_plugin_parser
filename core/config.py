@@ -204,6 +204,7 @@ class SendConfig(ConfigNode):
     """Configure chat delivery of parsed media and search candidates."""
 
     single_media_mode: Literal["media_only", "smart", "full"]
+    attach_images: bool
     card_page_height: int
     markdown_threshold: int
     forward_threshold: int
