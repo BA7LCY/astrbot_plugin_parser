@@ -1,6 +1,7 @@
 """Exercise Zhihu keyword search through the search_v3 endpoint."""
 
 import json
+import re
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 from urllib.parse import parse_qs, urlsplit
@@ -62,7 +63,7 @@ def _answer(
         "content": "<p>Python 爬虫正文</p>",
         "voteup_count": 1287,
         "comment_count": 43,
-        "favlists_count": 12,
+        "favorites_count": 12,
         "created_time": TIMESTAMP,
         "updated_time": TIMESTAMP + 60,
         "author": {
@@ -86,6 +87,7 @@ def _article(article_id: object = 900000003, **overrides: object) -> dict:
         "excerpt": "多节点共享队列，布隆过滤器做去重",
         "voteup_count": 89,
         "comment_count": 5,
+        "zfav_count": 34,
         "created_time": TIMESTAMP + 10,
         "author": {"name": "架构笔记"},
         "thumbnail_info": {
@@ -165,11 +167,12 @@ async def test_search_returns_parseable_candidates(make_parser, zhihu_get, downl
     assert isinstance(second.cover.source, MediaSource)
     assert second.author is not None and second.author.name == "架构笔记"
     assert second.author.avatar is None
-    assert (second.timestamp, second.like_count, second.comment_count) == (
-        TIMESTAMP + 10,
-        89,
-        5,
-    )
+    assert (
+        second.timestamp,
+        second.like_count,
+        second.comment_count,
+        second.favorite_count,
+    ) == (TIMESTAMP + 10, 89, 5, 34)
 
     third = posts[2]
     assert third.title == "常见反爬策略有哪些？"
@@ -206,12 +209,15 @@ async def test_search_returns_parseable_candidates(make_parser, zhihu_get, downl
     )
     assert "z_c0=fixture" in headers["cookie"]
     assert "d_c0=fixture" in headers["cookie"]
+    assert headers["x-zse-93"] == "101_3_3.0"
+    assert re.fullmatch(r"2\.0_[A-Za-z0-9+/=]+", headers["x-zse-96"])
 
     downloads = download_calls(downloader, ".jpg")
     assert {call.args[0] for call in downloads} == {AVATAR_URL, COVER_URL}
     assert all(
         call.kwargs["impersonate"] == "chrome"
         and "cookie" not in call.kwargs["headers"]
+        and "x-zse-96" not in call.kwargs["headers"]
         and call.kwargs["headers"]["referer"] == headers["referer"]
         for call in downloads
     )
@@ -371,6 +377,16 @@ async def test_search_without_cookie_requires_login(make_parser, zhihu_get):
     parser = make_parser(ZhihuParser)
 
     with pytest.raises(LoginRequiredError, match="Cookie"):
+        await parser.search("Python")
+
+    zhihu_get.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_search_without_d_c0_requires_login(make_parser, zhihu_get):
+    parser = make_parser(ZhihuParser, cookies="z_c0=fixture")
+
+    with pytest.raises(LoginRequiredError, match="d_c0"):
         await parser.search("Python")
 
     zhihu_get.assert_not_awaited()
