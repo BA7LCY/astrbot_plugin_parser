@@ -982,7 +982,7 @@
                     "enable": {
                         "description": "启用",
                         "type": "bool",
-                        "default": false
+                        "default": true
                     },
                     "use_proxy": {
                         "description": "使用代理",
@@ -1639,7 +1639,7 @@
             },
             {
                 "__template_key": "hongguo",
-                "enable": false,
+                "enable": true,
                 "use_proxy": false,
                 "cookies": ""
             },
