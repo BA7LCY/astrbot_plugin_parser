@@ -823,7 +823,7 @@
                     },
                     "cookies": {
                         "description": "Cookies",
-                        "hint": "公开内容可尝试直接解析，部分内容需要登录",
+                        "hint": "公开内容可尝试直接解析，搜索和部分内容需要登录",
                         "type": "text",
                         "default": ""
                     }

@@ -62,6 +62,7 @@ SEARCH_COMMANDS = {
     "YouTube搜索": "youtube",
     "V2EX搜索": "v2ex",
     "今日头条搜索": "toutiao",
+    "知乎搜索": "zhihu",
 }
 SEARCH_PLATFORM_BY_COMMAND = {
     alias: platform_name

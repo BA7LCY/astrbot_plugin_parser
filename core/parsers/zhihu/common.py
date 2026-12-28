@@ -4,6 +4,7 @@ from typing import Any
 
 BASE_URL = "https://www.zhihu.com"
 ARTICLE_BASE_URL = "https://zhuanlan.zhihu.com"
+SEARCH_PATH = "/api/v4/search_v3"
 
 
 def join_sections(sections: list[str]) -> str:
