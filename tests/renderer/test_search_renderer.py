@@ -106,6 +106,9 @@ async def test_search_card_preserves_literal_title_and_shows_author_before_summa
         return render_jpeg(document, **options)
 
     monkeypatch.setattr(blitz_py, "render_jpeg", capture_markup)
+    cover_path = config.temp_dir / "cover.jpg"
+    Image.new("RGB", (24, 24)).save(cover_path)
+    cover = ImageContent(MediaSource.from_path(cover_path))
     result = Post(
         Platform("douban", "Douban"),
         contents=None,
@@ -115,7 +118,7 @@ async def test_search_card_preserves_literal_title_and_shows_author_before_summa
         summary="电影 · 1994",
         author=Author("The Shawshank Redemption"),
         duration=201,
-        cover=ImageContent(MediaSource.from_path(config.temp_dir / "cover.jpg")),
+        cover=cover,
     )
     zero = Post(
         result.platform,
@@ -132,8 +135,15 @@ async def test_search_card_preserves_literal_title_and_shows_author_before_summa
         result.platform, title="Plays only", contents=None, view_count=34, like_count=0
     )
     no_stats = Post(result.platform, title="No stats", contents=None)
+    untitled = Post(
+        result.platform,
+        summary="Excerpt without a title",
+        author=Author("Creator"),
+        cover=cover,
+    )
     await renderer.render(
-        {1: result, 2: zero, 3: likes_only, 4: plays_only, 5: no_stats}, thumbnails={}
+        {1: result, 2: zero, 3: likes_only, 4: plays_only, 5: no_stats, 6: untitled},
+        thumbnails={cover.source: cover_path},
     )
 
     (document,) = documents
@@ -143,9 +153,9 @@ async def test_search_card_preserves_literal_title_and_shows_author_before_summa
     )
     assert "Map&lt;T&gt; &amp; Python" in document
     assert "3:21" in document
-    duration_card, zero_card, likes_card, plays_card, empty_card = document.split(
-        "<article"
-    )[1:]
+    duration_card, zero_card, likes_card, plays_card, empty_card, untitled_card = (
+        document.split("<article")[1:]
+    )
     assert 'class="video-count"' not in duration_card
     assert 'class="video-meta"' not in zero_card
     assert 'title="点赞量"' in likes_card and "<span>12</span>" in likes_card
@@ -153,6 +163,9 @@ async def test_search_card_preserves_literal_title_and_shows_author_before_summa
     assert 'title="播放量"' in plays_card and "<span>34</span>" in plays_card
     assert 'title="点赞量"' not in plays_card
     assert 'class="video-meta"' not in empty_card
+    assert '<div class="title">Excerpt without a title</div>' in untitled_card
+    assert untitled_card.count("Excerpt without a title") == 1
+    assert '<span class="subtitle">Creator</span>' in untitled_card
     assert "0:00" not in document
     assert '<span class="index">1</span>' in document
     assert renderer.render_text({2: zero, 3: likes_only, 4: plays_only}) == (

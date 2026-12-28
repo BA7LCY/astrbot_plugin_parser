@@ -1130,6 +1130,7 @@ function appendSearchResults(items, start, textOnly) {
     button.type = "button";
     const title = item.title?.trim();
     const summary = item.summary?.trim();
+    const summaryAsTitle = item.cover && !title ? summary : "";
     const coverSummary = summary !== title ? summary : "";
     const coverText = !textOnly && !item.cover ? coverSummary || title : "";
     if (textOnly) {
@@ -1193,7 +1194,7 @@ function appendSearchResults(items, start, textOnly) {
     }
     const details = makeElement("span", "search-result-details");
     if (!coverText || (coverSummary && title)) {
-      details.append(makeElement("span", "search-result-title", item.title));
+      details.append(makeElement("span", "search-result-title", summaryAsTitle || item.title));
     }
     if (textOnly && item.summary) {
       details.append(makeElement("span", "search-result-summary", item.summary));
@@ -1202,7 +1203,7 @@ function appendSearchResults(items, start, textOnly) {
       item.author?.name,
       ...(textOnly
         ? [duration, ...counts.map(([value, label]) => `${formatCompactCount(value) ?? value.toLocaleString(locale)} ${t(label)}`)]
-        : [coverText ? "" : item.summary]),
+        : [coverText || summaryAsTitle ? "" : item.summary]),
     ].filter(Boolean).join(" · ");
     if (subtitle) {
       const byline = makeElement("span", "search-result-byline");

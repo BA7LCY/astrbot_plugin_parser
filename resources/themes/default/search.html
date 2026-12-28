@@ -36,6 +36,7 @@
     </article>
     {%- else %}
     {%- set cover_text = previews.get(card.number) %}
+    {%- set summary_as_title = card.subtitle | trim if card.cover and not (card.title | trim) else '' %}
     {%- set has_stats = card.plays or card.likes or card.duration %}
     <article class="card">
         <div class="cover{% if not card.cover %} empty{% endif %}{% if cover_text %} text-cover{% endif %}">
@@ -80,11 +81,11 @@
             {%- endif %}
         </div>
         <div class="copy">
-            {%- if card.title and (not cover_text or not card.preview_is_title) %}
-            <div class="title">{{ card.title }}</div>
+            {%- if summary_as_title or (card.title and (not cover_text or not card.preview_is_title)) %}
+            <div class="title">{{ summary_as_title or card.title }}</div>
             {%- endif %}
             <div class="details">
-                <span class="subtitle">{% if card.avatar %}<img class="search-avatar" src="{{ card.avatar }}" alt="">{% endif %}{{ [card.author, card.subtitle if not cover_text else ''] | select | join(" · ") }}</span>
+                <span class="subtitle">{% if card.avatar %}<img class="search-avatar" src="{{ card.avatar }}" alt="">{% endif %}{{ [card.author, card.subtitle if not (cover_text or summary_as_title) else ''] | select | join(" · ") }}</span>
                 <span class="index">{{ card.number }}</span>
             </div>
         </div>
