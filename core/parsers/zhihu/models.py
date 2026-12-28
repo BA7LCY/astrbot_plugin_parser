@@ -129,6 +129,8 @@ class PostData:
                         "favoriteCount",
                         "favlists_count",
                         "favorite_count",
+                        "favorites_count",
+                        "zfav_count",
                     )
                     if (count := parse_count(payload.get(key))) is not None
                 ),

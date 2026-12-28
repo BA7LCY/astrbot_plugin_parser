@@ -15,6 +15,7 @@ from ...exception import ContentUnavailableError, LoginRequiredError, ParseExcep
 from ...utils.cookie import CookieJar
 from .common import ARTICLE_BASE_URL, BASE_URL, SEARCH_PATH
 from .models import Page
+from .signature import build_zse_headers
 
 
 @dataclass(frozen=True, slots=True)
@@ -40,6 +41,18 @@ def _search_login_required(status: int, data: dict) -> bool:
     ):
         return True
     return status in (401, 403)
+
+
+def _cookie_value(cookies: CookieJar, name: str) -> str:
+    """Read one unexpired cookie value from the parser cookie jar."""
+    return next(
+        (
+            cookie.value
+            for cookie in cookies.cookies
+            if cookie.name == name and not cookie.is_expired()
+        ),
+        "",
+    )
 
 
 class ZhihuClient:
@@ -92,6 +105,13 @@ class ZhihuClient:
         url = f"{BASE_URL}{SEARCH_PATH}?{query}"
         if not self._cookies.get_cookie_header_for_url(url):
             raise LoginRequiredError("知乎搜索需要配置知乎网页版 Cookie")
+        d_c0 = _cookie_value(self._cookies, "d_c0")
+        if not d_c0:
+            raise LoginRequiredError(
+                "知乎搜索需要包含 d_c0 的知乎网页版 Cookie，请重新配置"
+            )
+        parts = urlsplit(url)
+        zse_headers = build_zse_headers(f"{parts.path}?{parts.query}", d_c0)
         referer = f"{BASE_URL}/search?type=content&q={quote(keyword, safe='')}"
         last_error: Exception | None = None
         login_required = False
@@ -99,6 +119,7 @@ class ZhihuClient:
             headers = self._request_headers(url, base_headers, json_endpoint=True)
             headers["referer"] = referer
             headers["x-requested-with"] = "fetch"
+            headers.update(zse_headers)
             try:
                 response = await self._get(url, headers, browser)
             except RequestsError as exc:

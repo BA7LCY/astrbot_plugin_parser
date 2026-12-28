@@ -50,9 +50,12 @@ def _media_url(value: object) -> str:
 
 
 def _media_headers(page: Page) -> dict[str, str]:
-    """Copy request headers without credentials for result media hosts."""
+    """Copy request headers without credentials or API signatures for media hosts."""
+    excluded = {"cookie", "x-zse-93", "x-zse-96"}
     return {
-        name: value for name, value in page.headers.items() if name.lower() != "cookie"
+        name: value
+        for name, value in page.headers.items()
+        if name.lower() not in excluded
     }
 
 
