@@ -7,7 +7,11 @@ import pytest
 from data.plugins.astrbot_plugin_parser.core.exception import (
     ContentUnavailableError,
 )
-from data.plugins.astrbot_plugin_parser.core.models import ImageContent, LinkContent
+from data.plugins.astrbot_plugin_parser.core.models import (
+    ImageContent,
+    MarkdownContent,
+    TextContent,
+)
 from data.plugins.astrbot_plugin_parser.core.parsers import FanqieParser
 from data.plugins.astrbot_plugin_parser.tests.parsers.cases import (
     body_text,
@@ -72,14 +76,14 @@ async def test_fanqie_book_previews_public_details_and_chapter_links(
     downloader.download.assert_called_once_with(
         "https://p3-reading.fqnovelpic.com/avatar.jpg", default_suffix=".jpg"
     )
-    assert (
-        body_text(result)
-        == "已完结 · History / Adventure · 120,000 字 · 42 章\nSynopsis"
+    details, links = result.contents
+    assert isinstance(details, TextContent)
+    assert details.text == "已完结 · History / Adventure · 120,000 字 · 42 章\nSynopsis"
+    assert isinstance(links, MarkdownContent)
+    assert links.text == (
+        "[开始阅读](<https://fanqienovel.com/reader/10001>)\n\n"
+        "[最新章节：Ending](<https://fanqienovel.com/reader/10042>)"
     )
-    assert result.contents[1:] == [
-        LinkContent("https://fanqienovel.com/reader/10001", title="开始阅读"),
-        LinkContent("https://fanqienovel.com/reader/10042", title="最新章节：Ending"),
-    ]
 
 
 @pytest.mark.asyncio
@@ -105,11 +109,11 @@ async def test_fanqie_reader_preview_uses_only_matching_chapter_metadata(
     result = await parser.parse(*parser.search_url(f"({chapter_url}?from=share)"))
     assert result.url == chapter_url
     assert result.title == "Opening"
-    assert body_text(result) == "《Book》 · 2,000 字"
+    details, link = result.contents
+    assert isinstance(details, TextContent) and details.text == "《Book》 · 2,000 字"
     assert result.timestamp == 1768059102
-    assert result.contents[1:] == [
-        LinkContent("https://fanqienovel.com/page/12345", title="作品主页")
-    ]
+    assert isinstance(link, MarkdownContent)
+    assert link.text == "[作品主页](<https://fanqienovel.com/page/12345>)"
     assert "Cookie" not in http.get.call_args.kwargs["headers"]
 
     chapter["itemId"] = "10002"

@@ -25,7 +25,6 @@ from ..models import (
     FileContent,
     GalleryContent,
     ImageContent,
-    LinkContent,
     LivePhotoContent,
     LiveRoomContent,
     MarkdownContent,
@@ -197,7 +196,7 @@ class PostCardRenderer:
                         continue
                     case LiveRoomContent():
                         source = self._preview_source(live_preview(item))
-                    case LinkContent(preview=source) | AudioContent(cover=source):
+                    case AudioContent(cover=source):
                         pass
                     case StickerContent(source=source):
                         pass
@@ -553,20 +552,9 @@ class PostCardRenderer:
                     if text := "\n\n".join(filter(None, details)):
                         content_ids.add(id(item))
                         yield TextContent(text)
-                case LinkContent() | PollContent():
+                case PollContent():
                     content_ids.add(id(item))
-                    if isinstance(item, LinkContent) and item.preview:
-                        if asset := assets.get(item.preview):
-                            images.add(item.preview)
-                            yield markup.image(
-                                asset.fit((self.DEFAULT_CARD_WIDTH - 52, 720)), "media"
-                            )
-                    text = (
-                        "\n".join(filter(None, (item.title, item.description)))
-                        if isinstance(item, LinkContent)
-                        else item.plain_text
-                    )
-                    if text:
+                    if text := item.plain_text:
                         yield TextContent(text)
                 case LiveRoomContent():
                     content_ids.add(id(item))

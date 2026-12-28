@@ -36,7 +36,6 @@ from data.plugins.astrbot_plugin_parser.core.models import (
     FileContent,
     GalleryContent,
     ImageContent,
-    LinkContent,
     LivePhotoContent,
     LiveRoomContent,
     LoginEvent,
@@ -428,7 +427,7 @@ async def test_live_preview_publishes_images_at_the_room_position(
 
 
 @pytest.mark.asyncio
-async def test_parse_serializes_image_description_and_link_preview(
+async def test_parse_serializes_image_description_and_markdown_link(
     controller: WebController, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ):
     path = tmp_path / "preview.png"
@@ -449,7 +448,7 @@ async def test_parse_serializes_image_description_and_link_preview(
         contents=[
             ImageContent(source, description="Caption", alt="Alternative text"),
             FileContent(source, description="File description"),
-            LinkContent(link_url, title="A video", description="Intro", preview=source),
+            MarkdownContent(f"[A video]({link_url})\n\nIntro"),
         ],
     )
     monkeypatch.setattr(controller.service, "parse_url", AsyncMock(return_value=result))
@@ -473,7 +472,7 @@ async def test_parse_serializes_image_description_and_link_preview(
     assert job.result["like_count"] == 0
     assert job.result["favorite_count"] == 12_345
     assert job.result["share_count"] is None
-    image_index, file_index, link_index = job.result["items"]
+    image_index, file_index, markdown_index = job.result["items"]
     image = job.items[image_index].to_payload()
     assert (image["kind"], image["description"], image["alt"]) == (
         "image",
@@ -485,20 +484,15 @@ async def test_parse_serializes_image_description_and_link_preview(
     assert file_item["status"] == image["status"] == "ready"
     assert file_item["preview_status"] == "unavailable"
     assert file_item["url"] is None
-    link = job.items[link_index].to_payload()
-    assert (link["kind"], link["link_url"], link["title"], link["description"]) == (
-        "link",
-        link_url,
-        "A video",
-        "Intro",
-    )
-    preview = job.items[link["cover"]].to_payload()
-    assert preview["kind"] == "image"
-    assert preview["url"] == image["url"] == "/api/v1/files/tokens/abcd"
+    markdown = job.items[markdown_index].to_payload()
+    assert markdown["kind"] == "markdown"
+    assert f'<a href="{link_url}">A video</a>' in markdown["html"]
+    assert "<p>Intro</p>" in markdown["html"]
+    assert image["url"] == "/api/v1/files/tokens/abcd"
     assert list(job.assets) == [source]
     assert all(
         job.items[index].asset is job.assets[source]
-        for index in (image_index, file_index, link["cover"])
+        for index in (image_index, file_index)
     )
 
 

@@ -47,7 +47,6 @@ from .models import (
     FileContent,
     GalleryContent,
     ImageContent,
-    LinkContent,
     LivePhotoContent,
     LiveRoomContent,
     MarkdownContent,
@@ -311,8 +310,8 @@ class MessageSender:
                         sources.append(preview.source)
                 case ImageContent(source=source) if id(content) in attachment_images:
                     sources.append(source)
-                case LinkContent(preview=source) | ImageContent(source=source):
-                    if source is not None and source not in covered_images:
+                case ImageContent(source=source):
+                    if source not in covered_images:
                         sources.append(source)
                 case StickerContent():
                     continue
@@ -326,18 +325,6 @@ class MessageSender:
             if isinstance(cont, (TextContent, MarkdownContent)):
                 if cont.text:
                     segs.append(Plain(cont.text))
-                continue
-            if isinstance(cont, LinkContent):
-                if cont.preview is not None and cont.preview not in sent_images:
-                    path = loaded[cont.preview].path
-                    if path is not None and path.is_file():
-                        segs.append(self._image_from_path(path))
-                        sent_images.add(cont.preview)
-                text = cont.url if id(cont) in covered_content_ids else cont.plain_text
-                if text:
-                    if segs and isinstance(segs[-1], Plain):
-                        text = f"\n\n{text}"
-                    segs.append(Plain(text))
                 continue
             if isinstance(cont, PollContent):
                 segs.append(Plain(cont.plain_text))
@@ -871,12 +858,11 @@ class MessageSender:
         post: Post,
         single_media: MediaContent | GalleryContent | None,
         *,
-        link_list: bool,
         has_markdown: bool,
         full_media_card: bool,
     ) -> Post | None:
         single_image = single_media if isinstance(single_media, ImageContent) else None
-        card_contents = [] if link_list else post.contents or []
+        card_contents = post.contents or []
         if has_markdown or full_media_card:
             media = (
                 single_media.items[0]
@@ -946,15 +932,11 @@ class MessageSender:
         full_media_card: bool,
     ) -> list[list[BaseMessageComponent]]:
         contents = post.contents or []
-        link_list = len(contents) > 1 and all(
-            isinstance(item, LinkContent) for item in contents
-        )
         single_media = self._single_media(contents)
         single_image = single_media if isinstance(single_media, ImageContent) else None
         card_post = self._card_post(
             post,
             single_media,
-            link_list=link_list,
             has_markdown=markdown_file is not None,
             full_media_card=full_media_card,
         )
@@ -987,12 +969,6 @@ class MessageSender:
                 prefix.append(self._image_from_path(path))
         ids = card.content_ids if card else frozenset()
         delivery = list(iter_chat_contents(post, describe_reference=not card))
-        if link_list:
-            delivery = [
-                replace(item, description="", preview=None)
-                for item in delivery
-                if isinstance(item, LinkContent)
-            ]
         items, attachment_images = await self._prepare_contents(delivery)
         if markdown_file is not None:
             attachment_images.update(
@@ -1007,7 +983,7 @@ class MessageSender:
                 item
                 for item in items
                 if id(item) not in ids
-                or isinstance(item, (MediaContent, LinkContent, LiveRoomContent))
+                or isinstance(item, (MediaContent, LiveRoomContent))
             ],
             event=event,
             covered_content_ids=ids,

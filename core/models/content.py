@@ -61,27 +61,6 @@ class MarkdownContent(Content):
 
 
 @dataclass(slots=True, kw_only=True)
-class LinkContent(Content):
-    """嵌入链接及其元数据"""
-
-    url: str = field(kw_only=False)
-    """链接地址"""
-    title: str = ""
-    """链接标题"""
-    description: str = ""
-    """链接摘要"""
-    preview: MediaSource | None = None
-    """预览图的媒体来源"""
-
-    @property
-    def plain_text(self) -> str:
-        """由标题、摘要和地址组成的链接文本"""
-        return "\n".join(
-            part for part in (self.title, self.description, self.url) if part
-        )
-
-
-@dataclass(slots=True, kw_only=True)
 class ImageContent(MediaContent):
     """图片及其元数据"""
 

@@ -24,7 +24,6 @@ from data.plugins.astrbot_plugin_parser.core.models import (
     FileContent,
     GalleryContent,
     ImageContent,
-    LinkContent,
     LiveRoomContent,
     MarkdownContent,
     MediaSource,
@@ -448,7 +447,7 @@ async def test_parse_loads_shared_assets_once_and_keeps_partial_results(
 
 
 @pytest.mark.asyncio
-async def test_parse_keeps_ordered_image_descriptions_and_structured_links(
+async def test_parse_keeps_ordered_image_descriptions_and_markdown_links(
     make_parser_config, monkeypatch
 ):
     service = ParserService(make_parser_config("bilibili"))
@@ -456,6 +455,7 @@ async def test_parse_keeps_ordered_image_descriptions_and_structured_links(
     url = "https://www.bilibili.com/read/cv123"
     source = MediaSource.from_url("https://example.invalid/image.jpg", AsyncMock())
     link_url = "https://www.bilibili.com/video/BV1xx411c7mD"
+    markdown = f"[A video]({link_url})\n\nVideo intro"
     parsed = Post(
         platform,
         url=url,
@@ -466,9 +466,7 @@ async def test_parse_keeps_ordered_image_descriptions_and_structured_links(
                 (ImageContent(source, description="Image caption", alt="Image alt"),)
             ),
             TextContent("After"),
-            LinkContent(
-                link_url, title="A video", description="Video intro", preview=source
-            ),
+            MarkdownContent(markdown),
             VideoContent(
                 MediaSource.from_url("https://example.invalid/video.mp4", AsyncMock()),
                 view_count=0,
@@ -497,14 +495,5 @@ async def test_parse_keeps_ordered_image_descriptions_and_structured_links(
         "alt": "Image alt",
     }
     assert after == {"kind": "text", "text": "After"}
-    assert link == {
-        "kind": "link",
-        "url": link_url,
-        "title": "A video",
-        "description": "Video intro",
-        "preview": image["media"],
-    }
-    assert (
-        post["text"]
-        == f"Before\nImage caption\nAfter\nA video\nVideo intro\n{link_url}"
-    )
+    assert link == {"kind": "markdown", "text": markdown}
+    assert post["text"] == f"Before\nImage caption\nAfter\n{markdown}"

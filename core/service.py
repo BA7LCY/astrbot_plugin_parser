@@ -30,7 +30,6 @@ from .models import (
     FileContent,
     GalleryContent,
     ImageContent,
-    LinkContent,
     LoginEvent,
     LoginStatus,
     MarkdownContent,
@@ -457,7 +456,7 @@ class ParserService:
                     add(content.alt)
                 elif isinstance(content, (TextContent, MarkdownContent)):
                     add(content.text)
-                elif isinstance(content, (LinkContent, PollContent)):
+                elif isinstance(content, PollContent):
                     add(content.plain_text)
                 elif isinstance(content, StickerContent):
                     add(content.alt)

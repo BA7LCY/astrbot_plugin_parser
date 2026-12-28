@@ -8,7 +8,6 @@ from ..models import (
     Comment,
     Content,
     ImageContent,
-    LinkContent,
     LiveRoomContent,
     MarkdownContent,
     MediaContent,
@@ -154,7 +153,7 @@ def format_post_markdown(post: Post, *, include_media_links: bool = True) -> str
                     blocks[-1] += item.alt
                 else:
                     blocks.append(item.alt)
-            case LinkContent() | PollContent():
+            case PollContent():
                 blocks.append(item.plain_text)
             case LiveRoomContent():
                 blocks.append(format_live_details(item))

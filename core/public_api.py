@@ -23,7 +23,6 @@ from .models import (
     FileContent,
     GalleryContent,
     ImageContent,
-    LinkContent,
     LivePhotoContent,
     LiveRoomContent,
     MarkdownContent,
@@ -222,17 +221,6 @@ def serialize_post(
                 if content.keyframe is not None:
                     room["keyframe"] = media_asset(content.keyframe.source)
                 contents.append(room)
-                continue
-            if isinstance(content, LinkContent):
-                text_parts.append(content.plain_text)
-                link: ContentItem = {"kind": "link", "url": content.url}
-                if content.title:
-                    link["title"] = content.title
-                if content.description:
-                    link["description"] = content.description
-                if content.preview is not None:
-                    link["preview"] = media_asset(content.preview)
-                contents.append(link)
                 continue
             if isinstance(content, PollContent):
                 text = content.plain_text

@@ -48,18 +48,13 @@ class SubtitleTrackInfo(TypedDict):
     name: str
 
 class ContentItem(TypedDict):
-    """Describe an ordered text block, link, or media item."""
+    """Describe an ordered post content item."""
 
-    kind: (
-        Literal["text", "markdown", "link", "poll", "live_room", "post_reference"]
-        | MediaKind
-    )
+    kind: Literal["text", "markdown", "poll", "live_room", "post_reference"] | MediaKind
     text: NotRequired[str]
     media: NotRequired[MediaAsset]
     cover: NotRequired[MediaAsset]
-    url: NotRequired[str]
     title: NotRequired[str]
-    preview: NotRequired[MediaAsset]
     alt: NotRequired[str]
     description: NotRequired[str]
     duration: NotRequired[float]

@@ -1,7 +1,9 @@
 """Render article Markdown for cards and the plugin panel."""
 
 import re
+from html import escape
 from itertools import pairwise
+from urllib.parse import quote
 
 from markdown_it import MarkdownIt
 
@@ -24,6 +26,23 @@ def escape_markdown(text: str) -> str:
         lambda m: m[1] + m[2][:-1] + "\\" + m[2][-1],
         text,
     )
+
+
+def format_markdown_link(label: str, url: str) -> str:
+    """Format a labeled HTTP(S) link from literal source text.
+
+    Args:
+        label: Visible link text from the source.
+        url: Link destination.
+
+    Returns:
+        A Markdown link, or its escaped label for an unsupported destination.
+    """
+    text = escape_markdown(" ".join(label.splitlines()).strip() or url)
+    if not url.startswith(("https://", "http://")):
+        return text
+    destination = quote(url, safe=":/?#[]@!$&'()*+,;=%")
+    return f"[{text}](<{escape(destination, quote=False)}>)"
 
 
 def render_markdown(text: str) -> list[str]:

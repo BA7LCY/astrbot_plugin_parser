@@ -487,24 +487,6 @@ function renderMedia(index, parent, stickerText = null) {
     }
     return;
   }
-  if (item.kind === "link") {
-    if (Number.isInteger(item.cover)) renderMedia(item.cover, container);
-    const url = safeUrl(item.link_url);
-    const label = item.title || item.link_url;
-    const heading = makeElement("p", "copy");
-    if (url) {
-      const link = makeElement("a", "", label);
-      link.href = url;
-      link.target = "_blank";
-      link.rel = "noopener noreferrer";
-      heading.append(link);
-    } else {
-      heading.textContent = label;
-    }
-    container.append(heading);
-    if (item.description) container.append(makeElement("p", "copy", item.description));
-    return;
-  }
   if (item.kind === "markdown") {
     container.append(renderArticle(item.html));
     return;

@@ -22,7 +22,6 @@ from data.plugins.astrbot_plugin_parser.core.models import (
     FileContent,
     GalleryContent,
     ImageContent,
-    LinkContent,
     LivePhotoContent,
     MarkdownContent,
     MediaSource,
@@ -796,7 +795,7 @@ async def test_card_contains_body_and_photo_and_sends_video_after(
     photo = ImageContent(MediaSource.from_path(photo_path))
     after = TextContent("After the photo")
     video = VideoContent(MediaSource.from_path(video_path), cover=photo.source)
-    link = LinkContent("https://example.invalid/source")
+    link = MarkdownContent("[Source](https://example.invalid/source)")
     result = Post(
         Platform("test", "Test"),
         contents=[before, photo, after, link, video],
@@ -810,9 +809,8 @@ async def test_card_contains_body_and_photo_and_sends_video_after(
         isinstance(video_segment, Video) and video_segment.file == video_path.as_uri()
     )
     if card_state == "rendered":
-        card, note = first_chain
+        (card,) = first_chain
         assert isinstance(card, Image)
-        assert isinstance(note, Plain) and note.text == link.url
         event.track_temporary_local_file.assert_called_once()
     else:
         lead, still, trailing, note = first_chain
@@ -820,7 +818,7 @@ async def test_card_contains_body_and_photo_and_sends_video_after(
         assert [item.text for item in (lead, trailing, note)] == [
             before.text,
             after.text,
-            f"\n\n{link.url}",
+            link.text,
         ]
         event.track_temporary_local_file.assert_not_called()
 

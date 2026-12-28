@@ -358,14 +358,14 @@ async with self.session.get(url, headers=headers) as response:
 - 聊天和 WebUI 共用首批评论采集。聊天发送时截取一级评论，WebUI 首屏按配置显示，滚动到评论区底部时先展开本批剩余评论，再请求下一页。实现了 `get_comment_page()` 的解析器可在首批结果中附带续页位置，WebUI 通过解析任务 ID 和服务端签发的页令牌加载后续评论，按来源评论 ID 去重。
 - `CommentThread.state` 描述首批采集后的状态。只有 `more` 携带续页位置，`end` 表示已到末页，`preview_only` 表示当前只提供预览，`retry_first` 表示首批请求失败、可重试。
 
-- 用 `MarkdownContent` 保存包含引用、代码或表格的连续正文，按原文顺序与图片和视频混排。卡片和 Web 预览共用 Markdown 渲染，公式显示 LaTeX 源码。卡片按 Markdown 块分页。聊天和公开服务直接返回 Markdown 源文。 [文章解析](core/utils/article.py) · [Markdown 渲染](core/utils/markdown.py)
+- 用 `MarkdownContent` 保存包含链接、引用、代码或表格的连续正文，按原文顺序与图片和视频混排。卡片和 Web 预览共用 Markdown 渲染，公式显示 LaTeX 源码。卡片按 Markdown 块分页。聊天和公开服务直接返回 Markdown 源文。 [文章解析](core/utils/article.py) · [Markdown 渲染](core/utils/markdown.py)
 
 - HTML 正文先按媒体位置拆分，再用 `markdownify` 转换各段文字。共享图片提取把原有的替代文字写入 `ImageContent.alt`。平台回调仍可提供媒体组件或已转换的 Markdown 片段。 [共享文章解析](core/utils/article.py)
 
-- 独立的链接和投票使用 `LinkContent` 和 `PollContent`。评论的 `contents` 按展示顺序存放 `TextContent`、`StickerContent`、`ImageContent` 等组件。解析器将平台表情标记拆成贴图组件，普通文字和未识别的标记存为 `TextContent`。只读属性 `text` 拼接文字组件和贴图的 `alt`，供纯文本消息使用。贴图加载失败时也显示 `alt`。设置 `block=True` 可让贴图独立成行。 [内容模型](core/models/content.py) · [评论模型](core/models/post.py)
+- 投票使用 `PollContent`。评论的 `contents` 按展示顺序存放 `TextContent`、`StickerContent`、`ImageContent` 等组件。解析器将平台表情标记拆成贴图组件，普通文字和未识别的标记存为 `TextContent`。只读属性 `text` 拼接文字组件和贴图的 `alt`，供纯文本消息使用。贴图加载失败时也显示 `alt`。设置 `block=True` 可让贴图独立成行。 [内容模型](core/models/content.py) · [评论模型](core/models/post.py)
 
 - 正文与媒体按原文顺序存入 Post.contents。视频组件保存简介和平台 AI 总结，直播间组件保存状态、观看人数和预览图。公开服务从有序内容生成 text 字段。 [内容组件](core/models/content.py)
-- 文章段落与图片分别使用 TextContent 和 ImageContent，并按原文顺序排列。图片自带的可见说明存入 ImageContent.description，替代文本存入 alt。公开服务使用 image 项表示图片，带预览图的链接使用 link 项的 preview 字段。 [服务契约](contract/media-parser/__init__.pyi)
+- 文章段落与图片分别使用 `TextContent` 和 `ImageContent`，并按原文顺序排列。图片自带的可见说明存入 `ImageContent.description`，替代文本存入 `alt`。公开服务使用 `image` 项表示图片，链接放在 `markdown` 项中。 [服务契约](contract/media-parser/__init__.pyi)
 - 媒体组件通过 `source` 引用 `MediaSource`。共享同一个来源的组件复用加载结果和已识别的文件格式。`filename` 用于建议下载文件名，加载后提供成品大小和格式，缓存路径由下载器决定。 [媒体来源](core/models/media.py)
 - 聊天入口处理会话开关和命令交互。发送器读取信息卡开关和 aiocqhttp 合并转发阈值，按需调用渲染器，再通过聊天适配器发送消息。 [插件入口](main.py) · [发送实现](core/sender.py)
 

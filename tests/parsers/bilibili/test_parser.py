@@ -27,9 +27,9 @@ from data.plugins.astrbot_plugin_parser.core.models import (
     CommentThread,
     GalleryContent,
     ImageContent,
-    LinkContent,
     LivePhotoContent,
     LiveRoomContent,
+    MarkdownContent,
     MediaSource,
     Post,
     PostReferenceContent,
@@ -1008,7 +1008,7 @@ async def test_opus_keeps_top_album_as_a_gallery(make_parser, downloader):
 
 
 @pytest.mark.asyncio
-async def test_favorite_item_keeps_cover_and_intro_with_its_link(
+async def test_favorite_item_keeps_cover_and_intro_with_its_markdown_link(
     make_parser, monkeypatch, downloader
 ):
     parser = make_parser(
@@ -1039,12 +1039,12 @@ async def test_favorite_item_keeps_cover_and_intro_with_its_link(
 
     result = await parser.parse_favlist(123)
 
-    (item,) = result.contents
-    assert isinstance(item, LinkContent)
-    assert item.url == "https://bilibili.com/video/av456"
-    assert item.title == "Video"
-    assert item.description == "Video intro"
-    assert item.preview is downloader.download.return_value
+    cover, link, intro = result.contents
+    assert isinstance(cover, ImageContent)
+    assert cover.source is downloader.download.return_value
+    assert isinstance(link, MarkdownContent)
+    assert link.text == "[Video](<https://bilibili.com/video/av456>)"
+    assert isinstance(intro, TextContent) and intro.text == "Video intro"
     downloader.download.assert_called_once_with(
         "https://i0.hdslb.com/cover.jpg", default_suffix=".jpg"
     )

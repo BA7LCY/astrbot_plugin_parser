@@ -44,7 +44,6 @@ from .models import (
     FileContent,
     GalleryContent,
     ImageContent,
-    LinkContent,
     LivePhotoContent,
     LiveRoomContent,
     LoginStatus,
@@ -115,11 +114,7 @@ class WebItem:
     @classmethod
     def from_content(
         cls,
-        content: TextContent
-        | MarkdownContent
-        | LinkContent
-        | LiveRoomContent
-        | MediaContent,
+        content: TextContent | MarkdownContent | LiveRoomContent | MediaContent,
         *,
         cover: int | None = None,
         keyframe: int | None = None,
@@ -148,16 +143,6 @@ class WebItem:
             return cls(
                 "markdown",
                 {"text": content.text, "html": "".join(render_markdown(content.text))},
-            )
-        if isinstance(content, LinkContent):
-            return cls(
-                "link",
-                {
-                    "title": content.title,
-                    "link_url": content.url,
-                    "description": content.description,
-                },
-                cover=cover,
             )
         if isinstance(content, LiveRoomContent):
             return cls(
@@ -1085,15 +1070,6 @@ class WebController:
                         ):
                             job.items[index].fields["translation_key"] = key
                     indexes.append(index)
-                    continue
-                if isinstance(content, LinkContent):
-                    indexes.append(
-                        add_item(
-                            WebItem.from_content(
-                                content, cover=add_image(content.preview)
-                            )
-                        )
-                    )
                     continue
                 if isinstance(content, (PollContent, StickerContent)):
                     text = (
