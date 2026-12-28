@@ -49,6 +49,13 @@ def _media_url(value: object) -> str:
     return url
 
 
+def _media_headers(page: Page) -> dict[str, str]:
+    """Copy request headers without credentials for result media hosts."""
+    return {
+        name: value for name, value in page.headers.items() if name.lower() != "cookie"
+    }
+
+
 def _search_cover(
     obj: dict[str, Any], page: Page, downloader: BaseDownloader
 ) -> ImageContent | None:
@@ -58,13 +65,14 @@ def _search_cover(
     if isinstance(info, dict) and isinstance(thumbs := info.get("thumbnails"), list):
         candidates.extend(thumbs)
     candidates.extend(obj.get(key) for key in ("thumbnail", "image_url", "cover"))
+    headers = _media_headers(page)
     for candidate in candidates:
         if url := _media_url(candidate):
             return ImageContent(
                 downloader.download(
                     url,
                     default_suffix=".jpg",
-                    headers=page.headers,
+                    headers=headers,
                     impersonate=page.browser,
                 )
             )
@@ -87,7 +95,7 @@ def _search_author(
         avatar=downloader.download(
             avatar_url,
             default_suffix=".jpg",
-            headers=page.headers,
+            headers=_media_headers(page),
             impersonate=page.browser,
         )
         if avatar_url
@@ -104,7 +112,7 @@ def _build_search_post(
     """Convert one search_result object into a parseable candidate."""
     kind = obj.get("type")
     item_id = _item_id(obj.get("id"))
-    if kind not in _SEARCH_KINDS or item_id is None:
+    if not isinstance(kind, str) or kind not in _SEARCH_KINDS or item_id is None:
         return None
     match kind:
         case "answer":

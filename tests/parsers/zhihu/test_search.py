@@ -211,7 +211,8 @@ async def test_search_returns_parseable_candidates(make_parser, zhihu_get, downl
     assert {call.args[0] for call in downloads} == {AVATAR_URL, COVER_URL}
     assert all(
         call.kwargs["impersonate"] == "chrome"
-        and call.kwargs["headers"]["cookie"] == headers["cookie"]
+        and "cookie" not in call.kwargs["headers"]
+        and call.kwargs["headers"]["referer"] == headers["referer"]
         for call in downloads
     )
 
@@ -253,6 +254,9 @@ async def test_search_dedupes_and_skips_invalid_rows(
         _entry(_answer(900000003, question_id="bad")),
         _entry(_article("0")),
         _entry(_article(True)),
+        _entry(_answer(900000020, type=["answer"])),
+        _entry({"type": {"unexpected": True}, "id": 900000021}),
+        _entry({"type": 123, "id": 900000022}),
         "not a dict",
         _entry(
             _answer(
@@ -359,6 +363,7 @@ async def test_search_dedupes_and_skips_invalid_rows(
 
     downloads = download_calls(downloader, ".jpg")
     assert {call.args[0] for call in downloads} == {AVATAR_URL, THUMBNAIL_URL}
+    assert all("cookie" not in call.kwargs["headers"] for call in downloads)
 
 
 @pytest.mark.asyncio
