@@ -15,6 +15,7 @@ from aiohttp import ClientError, ClientSession
 
 from astrbot.api import logger
 
+from ...exception import ParseException
 from ...utils.cookie import CookieJar
 
 if TYPE_CHECKING:
@@ -106,6 +107,9 @@ class QZoneApiClient:
     )
     POST_DETAIL_URL: ClassVar[str] = (
         f"{BASE_URL}/proxy/domain/taotao.qq.com/cgi-bin/emotion_cgi_msgdetail_v6"
+    )
+    POST_LIST_URL: ClassVar[str] = (
+        f"{BASE_URL}/proxy/domain/taotao.qq.com/cgi-bin/emotion_cgi_msglist_v6"
     )
 
     def __init__(
@@ -341,6 +345,74 @@ class QZoneApiClient:
             return False
         self._onebot_cookies = {}
         return self.available
+
+    async def list_posts(
+        self, *, host_uin: str, offset: int, count: int
+    ) -> list[dict[str, Any]]:
+        """Fetch one page of posts in the account's QQ Zone feed.
+
+        Args:
+            host_uin: QQ number to look up.
+            offset: Zero-based feed offset.
+            count: Number of posts to request.
+
+        Returns:
+            Feed entries in the order returned by QQ Zone.
+
+        Raises:
+            ParseException: The request failed or the login is unavailable.
+        """
+        for attempt in range(2):
+            if (auth := self.auth()) is None:
+                raise ParseException("QQ空间搜索需要 OneBot 登录态或 QQ 空间 Cookie")
+            onebot_cookies = self._onebot_cookies
+            try:
+                async with self.session.get(
+                    self.POST_LIST_URL,
+                    params={
+                        "g_tk": auth.gtk,
+                        "uin": host_uin,
+                        "ftype": 0,
+                        "sort": 0,
+                        "pos": offset,
+                        "num": count,
+                        "replynum": 0,
+                        "callback": "_preloadCallback",
+                        "code_version": 1,
+                        "format": "json",
+                        "need_comment": 0,
+                        "need_private_comment": 0,
+                    },
+                    headers=self.api_headers(f"{self.BASE_URL}/{host_uin}/main"),
+                    proxy=self.proxy,
+                    allow_redirects=False,
+                ) as response:
+                    status = response.status
+                    payload = (
+                        await self._read_object_response(response)
+                        if status == 200
+                        else None
+                    )
+            except (ClientError, TimeoutError, ValueError, RecursionError) as exc:
+                raise ParseException("QQ空间说说列表请求失败") from exc
+
+            code = payload.get("code") if payload is not None else None
+            if status == 403 or code in (403, -403, "403", "-403"):
+                raise ParseException("当前登录账号无权查看该 QQ 号的说说")
+            if attempt == 0 and self._fallback_after_auth_failure(
+                onebot_cookies, payload, status
+            ):
+                continue
+            if code in (0, "0") and payload is not None:
+                rows = payload.get("msglist")
+                if rows is None:
+                    return []
+                if isinstance(rows, list):
+                    return [row for row in rows if isinstance(row, dict)]
+            if status == 401 or code in (-3000, "-3000"):
+                raise ParseException("QQ空间登录状态失效，请重新登录")
+            raise ParseException("QQ空间说说列表请求失败")
+        raise ParseException("QQ空间说说列表请求失败")
 
     async def get_post_detail(
         self, *, host_uin: str, tid: str

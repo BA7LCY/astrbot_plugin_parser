@@ -28,6 +28,8 @@ from data.plugins.astrbot_plugin_parser.tests.parsers.cases import (
 )
 
 SHARE_URL = CASES["qzone"]["public_share"].url
+SHARE_UIN = parse_qs(urlsplit(SHARE_URL).query)["u"][0]
+SHARE_AVATAR = f"https://q4.qlogo.cn/headimg_dl?dst_uin={SHARE_UIN}&spec=640"
 
 
 def test_share_page_extracts_images_and_video_from_frontpage():
@@ -141,7 +143,7 @@ async def test_mixed_post_preserves_media_order(
     assert [type(item) for item in gallery.items] == (
         [VideoContent, ImageContent] if video_first else [ImageContent, VideoContent]
     )
-    assert download_calls(downloader, ".jpg")[-1].args == (
+    assert download_calls(downloader, ".jpg")[0].args == (
         (original if source == "feed" else photo),
     )
 
@@ -213,16 +215,17 @@ async def test_public_post_extracts_text_and_photo(
     result = await parser.parse(*parser.search_url(SHARE_URL))
 
     assert result.url == SHARE_URL
-    assert result.author and result.author.name == "Alice"
+    assert result.author and result.author.name == "Alice" and result.author.avatar
     assert body_text(result) == "Public update"
     assert result.timestamp == 1700000000
     assert result.view_count == 368
     assert result.device == ("iPhone & QQ" if has_onebot else "")
     assert result.comments == []
     assert len(contents_of_type(result, ImageContent)) == 1
-    assert download_calls(downloader, ".jpg")[-1].args == (
-        (original if has_onebot else photo),
-    )
+    assert [request.args[0] for request in download_calls(downloader, ".jpg")] == [
+        original if has_onebot else photo,
+        SHARE_AVATAR,
+    ]
     if has_onebot:
         get_cookies.assert_awaited_once_with(domain="user.qzone.qq.com")
         assert http.get.call_args.kwargs["headers"]["Cookie"] == cookies
@@ -317,6 +320,7 @@ async def test_share_page_comments_are_available_without_onebot(
     assert len(download_calls(downloader, ".png")) == 2
     assert comment.avatar is not None and reply.avatar is not None
     assert [request.args[0] for request in download_calls(downloader, ".jpg")] == [
+        SHARE_AVATAR,
         "https://q4.qlogo.cn/headimg_dl?dst_uin=12345&spec=640",
         "https://q4.qlogo.cn/headimg_dl?dst_uin=67890&spec=640",
     ]

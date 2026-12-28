@@ -63,6 +63,7 @@ SEARCH_COMMANDS = {
     "V2EX搜索": "v2ex",
     "今日头条搜索": "toutiao",
     "知乎搜索": "zhihu",
+    "QQ空间搜索": "qzone",
 }
 SEARCH_PLATFORM_BY_COMMAND = {
     alias: platform_name
@@ -512,10 +513,11 @@ class ParserPlugin(Star):
 
         Args:
             keyword(string): Search phrase for the media. For LOFTER, use a tag.
+                For QQ Zone, include the QQ number of the account.
             platform(string): Optional platform ID or display name, matched
                 case-insensitively. Supported IDs are acfun, allcpp, bilibili,
                 csdn, douban, douyin, gitee, github, gitlab, hupu, kuaishou,
-                lofter, miyoushe, nga, pixiv, qqchannel, steam, taptap, and weibo.
+                lofter, miyoushe, nga, pixiv, qqchannel, qzone, steam, taptap, and weibo.
                 Only enabled platforms can be searched. When omitted, searches
                 enabled platforms in configured order and returns the first
                 non-empty batch.

@@ -231,6 +231,10 @@ url = "https://www.zhihu.com/pin/2064649194275714554"
 desc = "公开 QQ 空间说说，用于验证正文、图片和评论解析。"
 url = "https://mobile.qzone.qq.com/l?a=311&banner_type=0&feed_action_domain_type=1&i=4277bd189b6b6b6a5b3e0100&sharetag=e10061dc-fa8c-11f1-a5eb-5254004610ce&u=415070018&sg=84&jumptoqzone=1&loginfrom=4&g=1502"
 
+[qzone.friend_recommendation]
+desc = "QQ 空间「空友爱看」卡片的说说链接，用于验证分享链接识别。"
+url = "https://mobile.qzone.qq.com/l?a=311&banner_type=1&feed_action_domain_type=3&i=3163c9e39d28fd6aedc30400&sharetag=1e3de01a-02b0-11f2-9a4a-525400694753&u=3821626161&sg=84&jumptoqzone=1&loginfrom=4&g=1502"
+
 [shipinhao.short_link]
 desc = "识别视频号分享短链，获取预览参数后解析视频。"
 url = "https://weixin.qq.com/sph/AuCZlx1A3C"

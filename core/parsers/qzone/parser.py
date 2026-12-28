@@ -4,8 +4,9 @@ from __future__ import annotations
 
 from dataclasses import replace
 from html import unescape
-from re import Match, compile, search
-from typing import ClassVar
+from re import Match, compile, fullmatch, search
+from typing import Any, ClassVar
+from unicodedata import decimal
 from urllib.parse import parse_qs, urlsplit
 
 from aiohttp import ClientError
@@ -32,10 +33,11 @@ from ...utils.comments import (
     parse_comment_id,
 )
 from ...utils.cookie import CookieJar
+from ...utils.gallery import iter_content_items
 from ..base import BaseParser, handle
 from .api import QZoneApiClient
-from .media import upgrade_post_media
-from .share_page import extract_post
+from .media import cgi_media_url, read_cgi_media, upgrade_post_media
+from .share_page import QZonePost, extract_post, first_string
 
 
 def _merge_comment_metadata(comment: Comment, other: Comment) -> Comment:
@@ -91,6 +93,11 @@ class QZoneParser(BaseParser):
             headers["Cookie"] = cookie
         return headers
 
+    def _avatar(self, uin: str, url: str | None = None) -> MediaSource | None:
+        if not url and fullmatch(r"[0-9]+", uin) and uin.lstrip("0"):
+            url = f"https://q4.qlogo.cn/headimg_dl?dst_uin={uin}&spec=640"
+        return self.downloader.download(url, default_suffix=".jpg") if url else None
+
     def _media_headers(
         self, api: QZoneApiClient, media_url: str, page_url: str
     ) -> dict[str, str]:
@@ -99,6 +106,86 @@ class QZoneParser(BaseParser):
             if api.available
             else self.headers
         )
+
+    async def _api_client(self, *, load_cookies: bool = True) -> QZoneApiClient:
+        api = QZoneApiClient(self.session, self._qzone_cookie_jar, proxy=self.proxy)
+        if load_cookies:
+            await api.load_onebot_cookies(
+                getattr(self.cfg, "context", None), self.cfg.network.common_timeout
+            )
+        return api
+
+    async def search(
+        self, keyword: str, *, page: int = 1, count: int = 10
+    ) -> list[Post]:
+        """List the posts of the first QQ number found in the search input.
+
+        Args:
+            keyword: Text containing a QQ number.
+            page: One-based page number.
+            count: Number of posts to request per page.
+
+        Returns:
+            Search candidates in feed order, or an empty list without a QQ number.
+
+        Raises:
+            ParseException: The login or the feed request failed.
+        """
+        qq = search(r"\d+", keyword)
+        if qq is None or page < 1 or count < 1:
+            return []
+        host_uin = "".join(str(decimal(digit)) for digit in qq.group())
+        api = await self._api_client()
+        rows = await api.list_posts(
+            host_uin=host_uin, offset=(page - 1) * count, count=count
+        )
+        candidates: list[Post] = []
+        seen: set[str] = set()
+        for row in rows:
+            tid = row.get("tid")
+            if not isinstance(tid, str) or not fullmatch(r"[A-Za-z0-9_-]+", tid):
+                continue
+            row_uin = str(row.get("uin") or host_uin)
+            if not fullmatch(r"[0-9]+", row_uin):
+                continue
+            url = f"{api.BASE_URL}/{row_uin}/mood/{tid}"
+            if url in seen:
+                continue
+            seen.add(url)
+            pictures, videos = read_cgi_media(row, url)
+            cover = (
+                pictures[0].url
+                if pictures
+                else next((preview for _, preview in videos if preview), None)
+            )
+            summary = unescape(first_string(row, "content") or "")
+            candidates.append(
+                Post(
+                    self.platform,
+                    url=url,
+                    source_id=tid,
+                    summary=summary,
+                    author=Author(
+                        unescape(first_string(row, "name") or row_uin),
+                        avatar=self._avatar(
+                            row_uin, cgi_media_url(row.get("portrait"), url)
+                        ),
+                        source_id=row_uin,
+                    ),
+                    timestamp=parse_comment_count(row.get("created_time")),
+                    cover=ImageContent(
+                        self.downloader.download(
+                            cover,
+                            default_suffix=".jpg",
+                            headers={**self.headers, "Referer": url},
+                        )
+                    )
+                    if cover
+                    else None,
+                    contents=None,
+                )
+            )
+        return candidates
 
     @staticmethod
     def _strip_unmatched_closing_delimiters(value: str) -> str:
@@ -122,7 +209,6 @@ class QZoneParser(BaseParser):
         url = self._strip_unmatched_closing_delimiters(unescape(searched.group(0)))
         html = await self._fetch_html(url)
         post = self.extract_post(html, url)
-        api = QZoneApiClient(self.session, self._qzone_cookie_jar, proxy=self.proxy)
         share = urlsplit(url)
         query = parse_qs(share.query)
         host_uin = query.get("res_uin", [""])[0]
@@ -130,14 +216,66 @@ class QZoneParser(BaseParser):
         if share.hostname == "mobile.qzone.qq.com":
             host_uin = host_uin or query.get("u", [""])[0]
             cell_id = cell_id or query.get("i", [""])[0]
-        if host_uin:
-            await api.load_onebot_cookies(
-                getattr(self.cfg, "context", None), self.cfg.network.common_timeout
-            )
+        api = await self._api_client(load_cookies=bool(host_uin))
         post = await upgrade_post_media(
             post, url, api, host_uin=host_uin, cell_id=cell_id
         )
+        detail = await api.get_post_detail(host_uin=host_uin, tid=cell_id) or {}
+        return self._build_post(post, url, api, detail, host_uin=host_uin)
 
+    @handle(
+        "user.qzone.qq.com/",
+        r"https?://user\.qzone\.qq\.com/(?P<uin>[0-9]+)/mood/"
+        r"(?P<tid>[A-Za-z0-9_-]+)(?=$|[/?#\s<>\"'),，。；！？）】》」』])",
+    )
+    async def _parse_mood(self, searched: Match[str]) -> Post:
+        host_uin, tid = searched["uin"], searched["tid"]
+        api = await self._api_client()
+        if not api.available:
+            raise ParseException("解析 QQ 空间说说需要 OneBot 登录态或 QQ 空间 Cookie")
+        detail = await api.get_post_detail(host_uin=host_uin, tid=tid)
+        if detail is None:
+            raise ParseException("未能读取 QQ 空间说说详情")
+        url = f"{api.BASE_URL}/{host_uin}/mood/{tid}"
+        pictures, videos = read_cgi_media(detail, url)
+        text = unescape(first_string(detail, "content") or "")
+        if quoted := first_string(detail.get("rt_con"), "content"):
+            text = "\n\n".join(filter(None, (text, unescape(quoted))))
+        post = QZonePost(
+            author_name=unescape(first_string(detail, "name") or host_uin),
+            avatar_url=None,
+            text=text,
+            timestamp=parse_comment_count(detail.get("created_time")),
+            video_url=None,
+            video_cover_url=None,
+            video_unavailable=any(not video for video, _ in videos),
+            image_refs=pictures,
+            comment_count=parse_comment_count(detail.get("cmtnum")),
+        )
+        result = self._build_post(
+            post, url, api, detail, host_uin=host_uin, videos=videos, source_id=tid
+        )
+        result.cover = next(
+            (
+                item
+                for item in iter_content_items(result.contents or ())
+                if isinstance(item, ImageContent)
+            ),
+            None,
+        )
+        return result
+
+    def _build_post(
+        self,
+        post: QZonePost,
+        url: str,
+        api: QZoneApiClient,
+        detail: dict[str, Any],
+        *,
+        host_uin: str,
+        videos: list[tuple[str | None, str | None]] | None = None,
+        source_id: str | None = None,
+    ) -> Post:
         items: list[ImageContent | VideoContent] = [
             ImageContent(
                 self.downloader.download(
@@ -148,28 +286,34 @@ class QZoneParser(BaseParser):
             )
             for image_url in post.image_urls
         ]
-        if post.video_url:
+        video_position = len(items)
+        duration = 0.0
+        if videos is None and post.video_url:
             images_before_video = {
                 ref.url for ref in post.image_refs[: post.video_position]
             }
-            items.insert(
-                len(images_before_video),
-                VideoContent(
-                    self.downloader.download(
-                        post.video_url,
-                        default_suffix=".mp4",
-                        headers=self._media_headers(api, post.video_url, url),
-                    ),
-                    cover=self.downloader.download(
-                        post.video_cover_url,
-                        default_suffix=".jpg",
-                        headers=self._media_headers(api, post.video_cover_url, url),
-                    )
-                    if post.video_cover_url
-                    else None,
-                    duration=post.video_duration,
+            video_position = len(images_before_video)
+            videos = [(post.video_url, post.video_cover_url)]
+            duration = post.video_duration
+        items[video_position:video_position] = [
+            VideoContent(
+                self.downloader.download(
+                    video,
+                    default_suffix=".mp4",
+                    headers=self._media_headers(api, video, url),
                 ),
+                cover=self.downloader.download(
+                    cover,
+                    default_suffix=".jpg",
+                    headers=self._media_headers(api, cover, url),
+                )
+                if cover
+                else None,
+                duration=duration,
             )
+            for video, cover in videos or []
+            if video
+        ]
 
         contents: list[Content] = (
             [GalleryContent(tuple(items))] if len(items) > 1 else list(items)
@@ -188,9 +332,9 @@ class QZoneParser(BaseParser):
 
         author = Author(
             post.author_name,
-            avatar=self.downloader.download(post.avatar_url, default_suffix=".jpg")
-            if post.avatar_url
-            else None,
+            avatar=self._avatar(
+                host_uin, post.avatar_url or cgi_media_url(detail.get("portrait"), url)
+            ),
         )
         sticker_sources: dict[str, MediaSource] = {}
         comments = [
@@ -199,7 +343,6 @@ class QZoneParser(BaseParser):
             if (comment := self._read_comment(row, sticker_sources)) is not None
         ]
         comment_count = post.comment_count
-        detail = await api.get_post_detail(host_uin=host_uin, tid=cell_id) or {}
         source = detail.get("source_name")
         device = unescape(source).strip() if isinstance(source, str) else ""
         if self.cfg.collection.max_comments > 0:
@@ -236,6 +379,7 @@ class QZoneParser(BaseParser):
             contents.insert(0, TextContent(text))
         return Post(
             platform=self.platform,
+            source_id=source_id,
             author=author,
             timestamp=post.timestamp,
             url=url,
@@ -304,12 +448,7 @@ class QZoneParser(BaseParser):
             reply_count=parse_comment_count(row.get("replynum")),
             pinned=row.get("isStickTop") in (True, 1, "1"),
             device=unescape(source).strip() if isinstance(source, str) else "",
-            avatar=self.downloader.download(
-                f"https://q4.qlogo.cn/headimg_dl?dst_uin={uin}&spec=640",
-                default_suffix=".jpg",
-            )
-            if uin
-            else None,
+            avatar=self._avatar(str(uin or "")),
             replies=tuple(
                 reply
                 for child in replies

@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 from typing import TYPE_CHECKING
 
+from ...utils.url import is_trusted_https_url
 from .share_page import (
     QZoneImageRef,
     QZonePost,
@@ -15,6 +16,66 @@ from .share_page import (
 
 if TYPE_CHECKING:
     from .api import QZoneApiClient
+
+
+def cgi_media_url(value: object, page_url: str) -> str | None:
+    """Normalize a Tencent CDN URL supplied by the QQ Zone CGI.
+
+    Args:
+        value: Media URL field from a post.
+        page_url: Post URL supplying the scheme for protocol-relative links.
+
+    Returns:
+        The HTTPS media URL, or None when it is outside the CDN domains.
+    """
+    if not isinstance(value, str) or not value.strip().startswith(
+        ("//", "http://", "https://")
+    ):
+        return None
+    url = normalize_url(value, page_url)
+    if url is None:
+        return None
+    url = url.replace("http://", "https://", 1) if url.startswith("http://") else url
+    if is_trusted_https_url(url, ("qq.com", "qpic.cn", "gtimg.cn", "qlogo.cn")):
+        return url
+    return None
+
+
+def read_cgi_media(
+    payload: dict[str, object], page_url: str
+) -> tuple[list[QZoneImageRef], list[tuple[str | None, str | None]]]:
+    """Read pictures and videos from a CGI post.
+
+    Args:
+        payload: List entry or post detail object from the CGI.
+        page_url: URL of the post.
+
+    Returns:
+        Picture references and video URL and cover pairs in source order.
+    """
+    image_refs: list[QZoneImageRef] = []
+    videos: list[tuple[str | None, str | None]] = []
+    if isinstance(photos := payload.get("pic"), list):
+        for index, photo in enumerate(photos):
+            if not isinstance(photo, dict):
+                continue
+            urls = [
+                cgi_media_url(photo.get(key), page_url)
+                for key in ("url2", "url3", "url1", "smallurl")
+            ]
+            best, fallback = pick_original_candidate(urls, page_url)
+            if best is None:
+                best = next((url for url in urls if url), None)
+            if best:
+                image_refs.append(QZoneImageRef(str(index), best, fallback))
+    if isinstance(rows := payload.get("video"), list):
+        for row in rows:
+            if not isinstance(row, dict):
+                continue
+            url = cgi_media_url(first_string(row, "url3", "videourl"), page_url)
+            cover = cgi_media_url(first_string(row, "url1", "pic_url"), page_url)
+            videos.append((url, cover))
+    return image_refs, videos
 
 
 def _feed_image_ref(
