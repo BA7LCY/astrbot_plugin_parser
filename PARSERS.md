@@ -361,6 +361,14 @@ YouTube 视频链接由 yt-dlp 解析。结果保留视频、封面、时长及�
 
 ## Telegram
 
-公开频道和帖子链接优先走免登录网页预览，提取正文、图片、相册和 10MB 以内视频。网页预览不可用、视频超过 10MB 或解析私密频道链接（`t.me/c/...`）时，若环境已安装 `telethon` 并配置 `api_id`、`api_hash` 与登录态（支持扫码登录保存 StringSession），自动切换到 MTProto 拉取媒体并对大文件分片并发下载；未登录时对公开超限视频保留封面和提示。
+公开频道和群组可以直接发[帖子链接](https://t.me/telegram/459)。也支持 `t.me/s/频道/消息号` 和带话题编号的链接。网页预览里能看到的图片和视频通常无需登录。网页只给了封面时，登录后可以尝试获取原视频。
 
-实现见 [telegram](core/parsers/telegram/)。测试见 [解析](tests/parsers/test_telegram.py)。
+相册默认一起发，图和视频保留原来的顺序。如果只想看分享的那一条，在 Telegram 配置里打开「按 ?single 只取相册中的一条」，再发带 `?single` 的链接。普通链接仍会解析整个相册。
+
+需要登录时，先在 AstrBot 的 Python 环境安装 `Telethon`（1.x），再到 [my.telegram.org](https://my.telegram.org) 申请 API ID 和 API Hash，填进「解析器」下的 Telegram 配置。保存后由管理员私聊机器人发送 `扫码登录 Telegram`。开启了两步验证的账号可直接填写有效的 StringSession。不要把它发到聊天里。
+
+使用 SOCKS 代理时，网页预览和媒体下载需要安装 `aiohttp-socks`。Telethon 支持 HTTP 和 SOCKS 代理，不支持 `https://` 代理地址。
+
+**升级后，私密链接默认关闭。** 要解析 `t.me/c/群组编号/消息号` 或 `t.me/c/群组编号/话题编号/消息号`，还要打开「允许解析私密群组和频道」。机器人用同一个 Telegram 账号取消息。开启后，能使用解析功能的人即使没加入目标频道，也可能在群里看到该账号能读取的内容。自动解析的会话白名单只管自动解析，工具和 WebUI 也能使用这个开关。请只在可信环境开启。
+
+实现见 [telegram](core/parsers/telegram/)。测试见 [解析和下载](tests/parsers/test_telegram.py)、[访问控制](tests/parsers/test_telegram_access.py)。

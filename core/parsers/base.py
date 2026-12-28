@@ -3,7 +3,7 @@
 from abc import ABC
 from collections.abc import AsyncGenerator, Awaitable, Callable, Coroutine
 from contextlib import AsyncExitStack
-from re import Match, Pattern, compile
+from re import IGNORECASE, Match, Pattern, compile
 from typing import TYPE_CHECKING, Any, ClassVar, TypeVar, cast
 
 from aiohttp import ClientSession, ClientTimeout
@@ -21,6 +21,22 @@ KeyPatterns = list[tuple[str, Pattern[str]]]
 LoginFlow = Callable[[], AsyncGenerator[LoginEvent | LoginCredential, None]]
 
 _KEY_PATTERNS = "_key_patterns"
+
+
+def match_link(patterns: KeyPatterns, text: str) -> tuple[str, Match[str]] | None:
+    """Check keywords with the same case sensitivity as their regex."""
+    lowered = None
+    for keyword, pattern in patterns:
+        if keyword not in text:
+            if not pattern.flags & IGNORECASE:
+                continue
+            if lowered is None:
+                lowered = text.lower()
+            if keyword.lower() not in lowered:
+                continue
+        if match := pattern.search(text):
+            return keyword, match
+    return None
 
 
 def handle(keyword: str, pattern: str):
@@ -113,6 +129,14 @@ class BaseParser:
         finally:
             self._session = None
             await self._resources.aclose()
+
+    def accepts_message(self, match: Match[str]) -> bool:
+        """Return whether the link may trigger automatic parsing."""
+        return True
+
+    def is_private_post(self, match: Match[str]) -> bool:
+        """Return whether this link needs a fresh access check on every request."""
+        return False
 
     async def parse(self, keyword: str, searched: Match[str]) -> Post:
         """解析 URL 提取信息
@@ -210,9 +234,6 @@ class BaseParser:
     @classmethod
     def search_url(cls, url: str) -> tuple[str, Match[str]]:
         """搜索 URL 匹配模式"""
-        for keyword, pattern in cls._key_patterns:
-            if keyword not in url:
-                continue
-            if searched := pattern.search(url):
-                return keyword, searched
+        if matched := match_link(cls._key_patterns, url):
+            return matched
         raise ParseException(f"无法匹配 {url}")

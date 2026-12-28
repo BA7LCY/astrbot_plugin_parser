@@ -45,7 +45,7 @@ from .models import (
 )
 from .models.login import LoginCredential
 from .parsers import BaseParser
-from .parsers.base import LoginFlow
+from .parsers.base import LoginFlow, match_link
 from .utils.debounce import Debouncer
 from .utils.translate import TranslationService
 
@@ -217,10 +217,7 @@ class ParserService:
         Returns:
             The matching keyword and regex match, or None.
         """
-        for keyword, pattern in self._key_patterns:
-            if keyword in text and (match := pattern.search(text)):
-                return keyword, match
-        return None
+        return match_link(self._key_patterns, text)
 
     async def parse_url(self, url: str, *, platform_name: str | None = None) -> Post:
         """Parse an explicitly requested link.
@@ -254,6 +251,8 @@ class ParserService:
     async def _parse_match(
         self, parser: BaseParser, keyword: str, match: re.Match[str]
     ) -> Post:
+        if isinstance(parser, BaseParser) and parser.is_private_post(match) is True:
+            return await parser.parse(keyword, match)
         platform = parser.platform.name
         collection = self._config.collection
         # A handler can read query parameters outside the regex match.
@@ -501,10 +500,11 @@ class ParserService:
             link, parse = preferred
         elif text and (matched := self._match_text(text)):
             keyword, match = matched
+            parser = self._parser_map[keyword]
+            if isinstance(parser, BaseParser) and not parser.accepts_message(match):
+                return None
             link = match.group(0)
-            parse = partial(
-                self._parse_match, self._parser_map[keyword], keyword, match
-            )
+            parse = partial(self._parse_match, parser, keyword, match)
         elif fallback is not None:
             link, parse = fallback
             used_fallback = True
