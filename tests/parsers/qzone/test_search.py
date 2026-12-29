@@ -44,23 +44,24 @@ async def test_search_extracts_qq_number_and_loads_selected_detail(
         "created_time": 1700000000,
         "pic": [{"url2": thumbnail}],
     }
+    full_text = (
+        "Opening paragraph.\n\n" + "The rest of the long post. " * 40 + "The end."
+    )
     detail = {
         **row,
         "code": 0,
-        "content": "Complete post",
+        "content": "Opening paragraph.",
         "pic": [{"url2": image}, {"url2": second_image}],
         "video": [{"url3": video}],
         "cmtnum": 1,
         "commentlist": [{"name": "Bob", "content": "A comment"}],
     }
-    http.get.side_effect = [
-        response(
-            html=json.dumps(
-                {"code": 0, "msglist": [row, {"tid": "post-b", "portrait": portrait}]}
-            )
-        ),
-        response(html=f"_preloadCallback({json.dumps(detail)})"),
-    ]
+    http.get.side_effect = None
+    http.get.return_value = response(
+        html=json.dumps(
+            {"code": 0, "msglist": [row, {"tid": "post-b", "portrait": portrait}]}
+        )
+    )
 
     results = await service.search(
         "qzone", "帮我看看 QQ １２３４５６７８９ 最近 5 条说说", page=2, count=5
@@ -84,6 +85,13 @@ async def test_search_extracts_qq_number_and_loads_selected_detail(
     assert (params["uin"], params["pos"], params["num"]) == ("123456789", 5, 5)
     assert params["need_comment"] == 0
 
+    def detail_response(_url, *, params, **_kwargs):
+        payload = {**detail, "has_more_con": 1}
+        if params.get("not_trunc_con") == 1:
+            payload = {**detail, "content": full_text, "has_more_con": 0}
+        return response(html=f"_preloadCallback({json.dumps(payload)})")
+
+    http.get.side_effect = detail_response
     post = await service.parse_search_result(candidate)
 
     request = http.get.call_args
@@ -92,7 +100,7 @@ async def test_search_extracts_qq_number_and_loads_selected_detail(
     assert (params["uin"], params["tid"]) == ("123456789", "post-a")
     assert post.author and post.author.avatar and post.author.avatar.url == avatar
     assert post.title == ""
-    assert body_text(post) == "Complete post"
+    assert body_text(post) == full_text
     images = contents_of_type(post, ImageContent)
     assert [entry.source.url for entry in images] == [image, second_image]
     assert post.cover is images[0]

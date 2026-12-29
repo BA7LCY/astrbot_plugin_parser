@@ -441,6 +441,7 @@ async def test_comments_use_onebot_session_and_keep_public_post(
     assert detail_request.kwargs["params"] == {
         "uin": host_uin,
         "tid": tid,
+        "not_trunc_con": 1,
         "format": "jsonp",
         "g_tk": qzone_gtk("onebot-key"),
     }

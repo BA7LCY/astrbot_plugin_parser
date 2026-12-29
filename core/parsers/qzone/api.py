@@ -417,7 +417,7 @@ class QZoneApiClient:
     async def get_post_detail(
         self, *, host_uin: str, tid: str
     ) -> dict[str, Any] | None:
-        """Fetch the detail of a shared QQ Zone post.
+        """Fetch QQ Zone post details with the full body requested.
 
         Args:
             host_uin: QQ number of the post owner.
@@ -442,6 +442,7 @@ class QZoneApiClient:
                     params={
                         "uin": host_uin,
                         "tid": tid,
+                        "not_trunc_con": 1,
                         "format": "jsonp",
                         "g_tk": auth.gtk,
                     },
