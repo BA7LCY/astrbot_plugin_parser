@@ -193,10 +193,21 @@ class GitHubParser(BaseParser):
         self._validate_repository(owner, repo)
         number = int(searched["number"])
         url = f"https://github.com/{owner}/{repo}/issues/{number}"
-        payload = await self._request_json(
-            f"{_API_ROOT}/repos/{owner}/{repo}/issues/{number}",
-            unavailable_message="GitHub Issue 不存在或无法公开访问",
-        )
+        try:
+            payload = await self._request_json(
+                f"{_API_ROOT}/repos/{owner}/{repo}/issues/{number}",
+                unavailable_message="GitHub Issue 不存在或无法公开访问",
+            )
+        except (ClientError, TimeoutError, ParseException) as api_error:
+            try:
+                return await self._parse_issue_html(owner, repo, number, url)
+            except (
+                ClientError,
+                TimeoutError,
+                ParseException,
+                ContentUnavailableError,
+            ) as html_error:
+                raise api_error from html_error
         self._validate_item(payload, number, "GitHub Issue")
         raw_body = payload.get("body")
         contents = self._body_contents(raw_body, url)
@@ -232,10 +243,21 @@ class GitHubParser(BaseParser):
         self._validate_repository(owner, repo)
         number = int(searched["number"])
         url = f"https://github.com/{owner}/{repo}/pull/{number}"
-        payload = await self._request_json(
-            f"{_API_ROOT}/repos/{owner}/{repo}/pulls/{number}",
-            unavailable_message="GitHub Pull Request 不存在或无法公开访问",
-        )
+        try:
+            payload = await self._request_json(
+                f"{_API_ROOT}/repos/{owner}/{repo}/pulls/{number}",
+                unavailable_message="GitHub Pull Request 不存在或无法公开访问",
+            )
+        except (ClientError, TimeoutError, ParseException) as api_error:
+            try:
+                return await self._parse_pull_html(owner, repo, number, url)
+            except (
+                ClientError,
+                TimeoutError,
+                ParseException,
+                ContentUnavailableError,
+            ) as html_error:
+                raise api_error from html_error
         self._validate_item(payload, number, "GitHub Pull Request")
         contents = self._body_contents(payload.get("body"), url)
 
@@ -262,6 +284,443 @@ class GitHubParser(BaseParser):
             comment_thread=comment_thread,
             extra=self._state_extra(payload),
         )
+
+    async def _parse_issue_html(
+        self, owner: str, repo: str, number: int, url: str
+    ) -> Post:
+        html, final_url = await fetch_public_page(
+            self.session, url, ("github.com",)
+        )
+        if fullmatch(self.ISSUE_PATTERN, final_url) is None:
+            raise ContentUnavailableError("GitHub Issue 不存在或无法公开访问")
+        issue = self._embedded_issue(html)
+        if (
+            not isinstance(issue, dict)
+            or issue.get("number") != number
+            or not isinstance(issue.get("title"), str)
+            or not issue["title"].strip()
+        ):
+            raise ContentUnavailableError("GitHub Issue 不存在或无法公开访问")
+
+        raw_body = issue.get("body")
+        contents = self._body_contents(raw_body, url)
+        comment_count = parse_comment_count(issue.get("totalCommentsCount"))
+        comments: list[Comment] = []
+        comment_thread: CommentThread | None = None
+        if self.cfg.collection.max_comments > 0:
+            all_comments = self._issue_html_comments(issue, url)
+            limit = self.cfg.collection.max_comments
+            comments = all_comments[:limit]
+            total = comment_count if comment_count is not None else len(all_comments)
+            state = "preview_only" if len(all_comments) > len(comments) else "end"
+            comment_thread = CommentThread("issue", url, state=state)
+            if comment_count is None:
+                comment_count = total
+
+        return Post(
+            platform=self.platform,
+            source_id=self._issue_html_source_id(issue, owner, repo, number),
+            url=url,
+            title=f"{owner}/{repo} #{number} · {issue['title'].strip()}",
+            author=self._graphql_author(issue.get("author")),
+            contents=contents,
+            timestamp=self._parse_timestamp(issue.get("createdAt")),
+            updated_at=self._parse_timestamp(issue.get("updatedAt")),
+            like_count=self._graphql_like_count(issue.get("reactionGroups")),
+            comment_count=comment_count,
+            comments=comments,
+            comment_thread=comment_thread,
+            extra=self._html_state_extra(issue.get("state")),
+        )
+
+    async def _parse_pull_html(
+        self, owner: str, repo: str, number: int, url: str
+    ) -> Post:
+        html, final_url = await fetch_public_page(
+            self.session, url, ("github.com",)
+        )
+        if fullmatch(self.PULL_PATTERN, final_url) is None:
+            raise ContentUnavailableError(
+                "GitHub Pull Request 不存在或无法公开访问"
+            )
+        soup = BeautifulSoup(html, "html.parser")
+        discussion = soup.select_one(".js-discussion")
+        description = (
+            discussion.select_one(".js-comment-container")
+            if discussion is not None
+            else None
+        )
+        if discussion is None or description is None:
+            raise ContentUnavailableError(
+                "GitHub Pull Request 不存在或无法公开访问"
+            )
+
+        title = self._pull_html_title(soup)
+        if not title:
+            raise ContentUnavailableError("GitHub Pull Request 未返回标题")
+        body_node = description.select_one(".js-comment-body")
+        contents = (
+            article_contents(
+                body_node,
+                url,
+                _MEDIA_DOMAINS,
+                self.downloader,
+                markdown=True,
+                preserve_links=True,
+            )
+            if body_node is not None
+            else []
+        )
+        if not contents:
+            text = body_node.get_text(" ", strip=True) if body_node else ""
+            if text:
+                contents = [MarkdownContent(text)]
+
+        comments: list[Comment] = []
+        comment_thread: CommentThread | None = None
+        comment_count: int | None = None
+        if self.cfg.collection.max_comments > 0:
+            all_comments = self._pull_html_comments(discussion, url)
+            comment_count = len(all_comments)
+            limit = self.cfg.collection.max_comments
+            comments = all_comments[:limit]
+            comment_thread = CommentThread(
+                "pull",
+                url,
+                state="preview_only" if len(all_comments) > limit else "end",
+            )
+
+        return Post(
+            platform=self.platform,
+            source_id=f"{owner}/{repo}#{number}",
+            url=url,
+            title=f"{owner}/{repo} #{number} · {title}",
+            author=self._discussion_author(description, url),
+            contents=contents,
+            timestamp=self._html_timestamp(description),
+            updated_at=self._html_timestamp(description),
+            comment_count=comment_count,
+            comments=comments,
+            comment_thread=comment_thread,
+            extra=self._html_pull_state_extra(soup),
+        )
+
+    @staticmethod
+    def _embedded_issue(html: str) -> dict[str, Any] | None:
+        soup = BeautifulSoup(html, "html.parser")
+        for script in soup.select('script[type="application/json"]'):
+            raw = script.string or script.get_text()
+            try:
+                data = json.loads(raw)
+            except (TypeError, ValueError):
+                continue
+            payload = data.get("payload") if isinstance(data, dict) else None
+            route = (
+                payload.get("issueViewerRoute")
+                if isinstance(payload, dict)
+                else None
+            )
+            route_data = route.get("data") if isinstance(route, dict) else None
+            repository = (
+                route_data.get("repository")
+                if isinstance(route_data, dict)
+                else None
+            )
+            issue = (
+                repository.get("issue")
+                if isinstance(repository, dict)
+                else None
+            )
+            if isinstance(issue, dict):
+                return issue
+        return None
+
+    @staticmethod
+    def _issue_html_source_id(
+        issue: dict[str, Any], owner: str, repo: str, number: int
+    ) -> str:
+        item_id = parse_comment_id(issue.get("databaseId"))
+        return item_id or f"{owner}/{repo}#{number}"
+
+    def _issue_html_comments(self, issue: dict[str, Any], url: str) -> list[Comment]:
+        nodes: list[Any] = []
+        for section in ("timelineItems", "backTimelineItems"):
+            timeline = issue.get(section)
+            edges = timeline.get("edges") if isinstance(timeline, dict) else None
+            if not isinstance(edges, list):
+                continue
+            section_nodes = [
+                edge["node"]
+                for edge in edges
+                if isinstance(edge, dict)
+                and isinstance(edge.get("node"), dict)
+                and edge["node"].get("__typename") == "IssueComment"
+            ]
+            if section_nodes:
+                nodes = section_nodes
+                break
+        comments: list[Comment] = []
+        for node in nodes:
+            contents = self._comment_contents(node.get("body"), url)
+            if not contents:
+                continue
+            author = self._graphql_author(node.get("author"))
+            comments.append(
+                Comment(
+                    author=author.name if author else "",
+                    avatar=author.avatar if author else None,
+                    contents=contents,
+                    source_id=parse_comment_id(node.get("databaseId")),
+                    timestamp=self._parse_timestamp(node.get("createdAt")),
+                    like_count=self._graphql_like_count(
+                        node.get("reactionGroups")
+                    ),
+                )
+            )
+        return comments
+
+    def _pull_html_comments(self, discussion: Tag, url: str) -> list[Comment]:
+        records: list[tuple[str | None, Comment]] = []
+        seen: set[str] = set()
+        for node in discussion.select('div[id^="issuecomment-"]'):
+            node_id = str(node.get("id") or "")
+            if not re.fullmatch(r"issuecomment-\d+", node_id) or node_id in seen:
+                continue
+            if "timeline-comment" not in " ".join(node.get("class") or []):
+                continue
+            seen.add(node_id)
+            comment = self._html_comment(
+                node, url, source_id=node_id.removeprefix("issuecomment-")
+            )
+            if comment is not None:
+                records.append((comment.timestamp, comment))
+
+        for node in discussion.select('div[id^="pullrequestreview-"]'):
+            node_id = str(node.get("id") or "")
+            if (
+                not re.fullmatch(r"pullrequestreview-\d+", node_id)
+                or node_id in seen
+                or not node.select_one(".js-comment-body")
+            ):
+                continue
+            review_container = node.select_one(
+                ":scope > .timeline-comment-group, :scope > .js-comment"
+            ) or node
+            if review_container.select_one(
+                'turbo-frame[id^="review-thread"]'
+            ) is not None and review_container is node:
+                continue
+            body_node = None
+            for candidate in review_container.select(".js-comment-body"):
+                if candidate.find_parent(
+                    attrs={"id": re.compile(r"^review-thread")}
+                ) is None:
+                    body_node = candidate
+                    break
+            if body_node is None:
+                continue
+            seen.add(node_id)
+            comment = self._html_comment_node(
+                review_container,
+                body_node,
+                url,
+                source_id=f"review-{node_id.removeprefix('pullrequestreview-')}",
+                prefix="审查",
+            )
+            if comment is not None:
+                records.append((comment.timestamp, comment))
+
+        for thread in discussion.select('turbo-frame[id^="review-thread"]'):
+            path_link = thread.select_one("a.text-mono")
+            path = path_link.get_text(" ", strip=True) if path_link else ""
+            thread_comments: list[Comment] = []
+            for node in thread.select('div[id^="discussion_r"]'):
+                node_id = str(node.get("id") or "")
+                if not re.fullmatch(r"discussion_r\d+", node_id) or (
+                    node.find_parent('div[id^="discussion_r"]') is not None
+                ):
+                    continue
+                body_node = node.select_one(".js-comment-body")
+                if body_node is None:
+                    continue
+                prefix = path if not thread_comments and path else ""
+                comment = self._html_comment_node(
+                    node,
+                    body_node,
+                    url,
+                    source_id=node_id.removeprefix("discussion_r"),
+                    prefix=prefix,
+                )
+                if comment is not None:
+                    thread_comments.append(comment)
+            if not thread_comments:
+                continue
+            parent = thread_comments[0]
+            replies = tuple(
+                replace(
+                    child,
+                    reply_id=parent.source_id,
+                    reply_name=parent.author,
+                    reply_count=None,
+                )
+                for child in thread_comments[1:]
+            )
+            records.append(
+                (
+                    parent.timestamp,
+                    replace(
+                        parent,
+                        replies=replies,
+                        reply_count=len(replies) or None,
+                    ),
+                )
+            )
+
+        records.sort(key=lambda item: item[0] or 0)
+        return [comment for _, comment in records]
+
+    def _html_comment(
+        self, node: Tag, url: str, *, source_id: str | None
+    ) -> Comment | None:
+        body_node = node.select_one(".js-comment-body")
+        if body_node is None:
+            return None
+        return self._html_comment_node(
+            node, body_node, url, source_id=source_id, prefix=""
+        )
+
+    def _html_comment_node(
+        self,
+        container: Tag,
+        body_node: Tag,
+        url: str,
+        *,
+        source_id: str | None,
+        prefix: str,
+    ) -> Comment | None:
+        raw_contents = article_contents(
+            body_node,
+            url,
+            _MEDIA_DOMAINS,
+            self.downloader,
+            markdown=False,
+        )
+        contents = tuple(self._clean_comment_contents(raw_contents))
+        if not contents:
+            text = body_node.get_text(" ", strip=True)
+            if text:
+                contents = (TextContent(text),)
+        if not contents:
+            return None
+        if prefix:
+            first = contents[0]
+            if isinstance(first, TextContent):
+                contents = (
+                    TextContent(f"{prefix}\n\n{first.text}"),
+                    *contents[1:],
+                )
+            else:
+                contents = (TextContent(prefix), *contents)
+        author = self._discussion_author(container, url)
+        timestamp = self._html_timestamp(container)
+        if timestamp is None:
+            for ancestor in container.parents:
+                if not isinstance(ancestor, Tag):
+                    continue
+                timestamp = self._html_timestamp(ancestor)
+                if timestamp is not None or "js-discussion" in (
+                    ancestor.get("class") or []
+                ):
+                    break
+        return Comment(
+            author=author.name if author else "",
+            avatar=author.avatar if author else None,
+            contents=contents,
+            source_id=source_id,
+            timestamp=timestamp,
+            like_count=self._html_like_count(container),
+        )
+
+    @staticmethod
+    def _pull_html_title(soup: BeautifulSoup) -> str:
+        heading = soup.find("h1")
+        if heading is not None:
+            for span in heading.select("span"):
+                classes = " ".join(span.get("class") or [])
+                if "sr-only" in classes:
+                    continue
+                title = span.get_text(" ", strip=True)
+                if title:
+                    return title
+            title = heading.get_text(" ", strip=True)
+            title = re.sub(r"\s*[-–]\s*#\s*\d+\s*$", "", title).strip()
+            if title:
+                return title
+        meta = soup.select_one('meta[property="og:title"]')
+        content = meta.get("content") if meta is not None else None
+        if isinstance(content, str):
+            title = content.split(" by ", 1)[0].strip()
+            if title:
+                return title
+        if soup.title:
+            title = soup.title.get_text().split(" · ", 1)[0].strip()
+            if title:
+                return title
+        return ""
+
+    @staticmethod
+    def _html_state_extra(value: object) -> dict[str, Any]:
+        if not isinstance(value, str) or not value.strip():
+            return {}
+        state = value.strip().lower()
+        if state == "merged":
+            state = "closed"
+        return {"info": state} if state in {"open", "closed"} else {}
+
+    @staticmethod
+    def _html_pull_state_extra(soup: BeautifulSoup) -> dict[str, Any]:
+        for node in soup.select('[class*="StateLabel"]'):
+            text = node.get_text(" ", strip=True).lower()
+            if "merged" in text or "closed" in text:
+                return {"info": "closed"}
+            if "open" in text or "draft" in text:
+                return {"info": "open"}
+        return {}
+
+    def _graphql_author(self, value: object) -> Author | None:
+        if not isinstance(value, dict):
+            return None
+        login = value.get("login")
+        if not isinstance(login, str) or not login.strip():
+            return None
+        login = login.strip()
+        avatar: Any = None
+        avatar_url = value.get("avatarUrl")
+        if isinstance(avatar_url, str) and is_trusted_https_url(
+            avatar_url, _MEDIA_DOMAINS
+        ):
+            avatar = self.downloader.download(avatar_url, default_suffix=".jpg")
+        profile_url = value.get("profileUrl")
+        if not isinstance(profile_url, str) or not is_trusted_https_url(
+            profile_url, ("github.com",)
+        ):
+            profile_url = f"https://github.com/{login}"
+        return Author(login, avatar=avatar, profile_url=profile_url)
+
+    @staticmethod
+    def _graphql_like_count(value: object) -> int | None:
+        if not isinstance(value, list):
+            return None
+        for group in value:
+            if not isinstance(group, dict):
+                continue
+            if group.get("content") != "THUMBS_UP":
+                continue
+            reactors = group.get("reactors")
+            count = reactors.get("totalCount") if isinstance(reactors, dict) else None
+            if type(count) is int and count >= 0:
+                return count
+        return None
 
     @handle("/discussions/", DISCUSSION_PATTERN)
     async def _parse_discussion(self, searched: Match[str]) -> Post:

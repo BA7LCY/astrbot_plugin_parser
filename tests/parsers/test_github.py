@@ -498,6 +498,165 @@ async def test_github_pull_comment_pagination_cursor(make_parser, http, response
     }
 
 
+ISSUE_FALLBACK_HTML = """<!doctype html>
+<html><head><title>回退 Issue · GitHub</title></head><body>
+<script type="application/json">
+{
+  "payload": {
+    "issueViewerRoute": {
+      "data": {
+        "repository": {
+          "issue": {
+            "databaseId": 6867743130,
+            "number": 16,
+            "title": "接口不可用时回退",
+            "body": "Issue 正文",
+            "createdAt": "2026-12-28T10:00:00Z",
+            "updatedAt": "2026-12-28T11:00:00Z",
+            "state": "OPEN",
+            "author": {
+              "login": "alice",
+              "avatarUrl": "https://avatars.githubusercontent.com/u/1?v=4",
+              "profileUrl": "https://github.com/alice"
+            },
+            "reactionGroups": [
+              {"content": "THUMBS_UP", "reactors": {"totalCount": 3}}
+            ],
+            "totalCommentsCount": 2,
+            "timelineItems": {
+              "edges": [
+                {
+                  "node": {
+                    "__typename": "IssueComment",
+                    "databaseId": 8108835650,
+                    "body": "回退评论",
+                    "createdAt": "2026-12-28T10:05:00Z",
+                    "author": {"login": "bob"},
+                    "reactionGroups": [
+                      {"content": "THUMBS_UP", "reactors": {"totalCount": 1}}
+                    ]
+                  }
+                }
+              ]
+            }
+          }
+        }
+      }
+    }
+  }
+}
+</script>
+</body></html>
+"""
+
+
+@pytest.mark.asyncio
+async def test_github_issue_falls_back_to_public_html_when_api_fails(
+    make_parser, http, response, body_response
+):
+    parser = make_parser(GitHubParser)
+    parser.cfg.collection.max_comments = 2
+    url = "https://github.com/example/project/issues/16"
+    http.get.side_effect = [
+        response(status=403, headers={"X-RateLimit-Remaining": "0"}),
+        body_response(ISSUE_FALLBACK_HTML),
+    ]
+
+    result = await parser.parse(*parser.search_url(url))
+
+    assert result.title == "example/project #16 · 接口不可用时回退"
+    assert result.source_id == "6867743130"
+    assert result.author and result.author.name == "alice"
+    assert result.like_count == 3
+    assert result.extra == {"info": "open"}
+    assert result.comment_count == 2
+    assert [type(item) for item in result.contents] == [MarkdownContent]
+    assert result.contents[0].text == "Issue 正文"
+    assert result.comment_thread and result.comment_thread.state == "end"
+    assert len(result.comments) == 1
+    comment = result.comments[0]
+    assert comment.source_id == "8108835650"
+    assert comment.author == "bob"
+    assert comment.text == "回退评论"
+    assert comment.like_count == 1
+
+
+PULL_FALLBACK_HTML = """<!doctype html>
+<html><head><title>回退 PR · GitHub</title></head><body>
+<h1><span class="f1 text-normal">修复接口回退</span><span class="sr-only"> - #8</span></h1>
+<div class="js-discussion">
+  <div class="js-comment-container">
+    <a class="author" href="/alice">alice</a>
+    <relative-time datetime="2026-12-28T10:00:00Z">Dec 28</relative-time>
+    <div class="js-comment-body"><p>PR 描述</p></div>
+  </div>
+  <div id="issuecomment-101" class="timeline-comment-group timeline-comment">
+    <a class="author" href="/bob">bob</a>
+    <relative-time datetime="2026-12-28T10:05:00Z">Dec 28</relative-time>
+    <div class="js-comment-body"><p>一般评论</p></div>
+  </div>
+  <div id="pullrequestreview-201" class="timeline-comment-group timeline-comment js-comment">
+    <a class="author" href="/carol">carol</a>
+    <relative-time datetime="2026-12-28T10:10:00Z">Dec 28</relative-time>
+    <div class="js-comment-body"><p>审查正文</p></div>
+  </div>
+  <turbo-frame id="review-thread-or-comment-id-1">
+    <a class="text-mono" href="/files">core/a.py</a>
+    <div id="discussion_r301" class="review-comment">
+      <a class="author" href="/carol">carol</a>
+      <relative-time datetime="2026-12-28T10:12:00Z">Dec 28</relative-time>
+      <div class="js-comment-body"><p>行内建议</p></div>
+    </div>
+    <div id="discussion_r302" class="review-comment">
+      <a class="author" href="/bob">bob</a>
+      <relative-time datetime="2026-12-28T10:13:00Z">Dec 28</relative-time>
+      <div class="js-comment-body"><p>已修复</p></div>
+    </div>
+  </turbo-frame>
+  <div id="issuecomment-102" class="timeline-comment-group timeline-comment">
+    <a class="author" href="/alice">alice</a>
+    <relative-time datetime="2026-12-28T10:15:00Z">Dec 28</relative-time>
+    <div class="js-comment-body"><p>收尾评论</p></div>
+  </div>
+</div>
+</body></html>
+"""
+
+
+@pytest.mark.asyncio
+async def test_github_pull_falls_back_to_public_html_when_api_fails(
+    make_parser, http, response, body_response
+):
+    parser = make_parser(GitHubParser)
+    parser.cfg.collection.max_comments = 3
+    url = "https://github.com/example/project/pull/8"
+    http.get.side_effect = [
+        response(status=403, headers={"X-RateLimit-Remaining": "0"}),
+        body_response(PULL_FALLBACK_HTML),
+    ]
+
+    result = await parser.parse(*parser.search_url(url))
+
+    assert result.title == "example/project #8 · 修复接口回退"
+    assert result.author and result.author.name == "alice"
+    assert result.comment_count == 4
+    assert [type(item) for item in result.contents] == [MarkdownContent]
+    assert result.contents[0].text.strip() == "PR 描述"
+    assert result.comment_thread and result.comment_thread.state == "preview_only"
+    assert [comment.source_id for comment in result.comments] == [
+        "101",
+        "review-201",
+        "301",
+    ]
+    conversation, review, inline = result.comments
+    assert conversation.text == "一般评论"
+    assert "审查" in review.text and "审查正文" in review.text
+    assert "core/a.py" in inline.text and "行内建议" in inline.text
+    assert len(inline.replies) == 1
+    assert inline.replies[0].text == "已修复"
+    assert inline.replies[0].reply_id == "301"
+
+
 DISCUSSION_HTML = """<!doctype html>
 <html><head><title>讨论标题 · example/project · Discussion #9 · GitHub</title></head>
 <body>
