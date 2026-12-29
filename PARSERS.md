@@ -299,11 +299,15 @@ Discourse 主题首帖和随主题返回的跟帖。首帖 HTML 转成 Markdown�
 
 ## GitHub
 
-公开仓库搜索和仓库主页预览。候选只保留仓库标识、完整仓库名和链接。解析主页时读取 GitHub 生成的 Open Graph 预览图，智能发送直接发送这张图。
+公开仓库搜索、仓库主页预览，以及公开 Issue、Pull Request 和 Discussions 解析。候选只保留仓库标识、完整仓库名和链接。解析仓库主页时读取 GitHub 生成的 Open Graph 预览图，智能发送直接发送这张图。
+
+Issue 和 Pull Request 通过 GitHub 匿名 REST API 读取正文、作者、时间、点赞和评论。正文与评论中的 Markdown 图片按阅读顺序提取，仅下载 GitHub 归属域名下的图片。Pull Request 同时采集一般评论、审查结论（如 APPROVED、CHANGES_REQUESTED）和行内代码审查评论；行内评论附带文件路径和行号，并保留楼中楼回复。评论通过 API 分页继续加载。匿名 API 限流或请求失败时，Issue 和 Pull Request 会自动回退到公开页面解析正文与页面已加载评论。
+
+Discussions 直接读取公开页面中的标题、主帖图文以及页面已加载的评论和楼中楼回复，并记录页面报告的一级评论总数；页面未加载的更多评论不会额外请求。
 
 GitHub、Gitee 和 GitLab 仅匹配单独发送的链接，支持查询参数和锚点。
 
-实现见 [github.py](core/parsers/github.py)。测试见 [仓库解析与搜索](tests/parsers/test_github.py)。
+实现见 [github.py](core/parsers/github.py)。测试见 [仓库、Issue、PR 与 Discussions 解析](tests/parsers/test_github.py)。
 
 ## Gitee
 

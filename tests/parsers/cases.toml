@@ -478,6 +478,18 @@ url = "https://linux.do/t/topic/3281768"
 desc = "GitHub 公开仓库主页。"
 url = "https://github.com/AstrBotDevs/AstrBot"
 
+[github.issue]
+desc = "GitHub 公开 Issue。"
+url = "https://github.com/Zhalstar/astrbot_plugin_parser/issues/16"
+
+[github.pull]
+desc = "GitHub 公开 Pull Request。"
+url = "https://github.com/Zhalstar/astrbot_plugin_parser/pull/60"
+
+[github.discussion]
+desc = "GitHub 公开 Discussions 帖子。"
+url = "https://github.com/vercel/next.js/discussions/100787"
+
 [gitee.repository]
 desc = "OpenHarmony 文档公开仓库。"
 url = "https://gitee.com/openharmony/docs"
