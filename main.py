@@ -18,6 +18,7 @@ from astrbot.core.platform.sources.qqofficial.qqofficial_message_event import (
 from astrbot.core.star.filter.command import GreedyStr
 
 from .core.config import PluginConfig
+from .core.exception import LoginRequiredError, VerificationRequiredError
 from .core.models import LoginStatus, Post
 from .core.parsers import QQChannelParser
 from .core.renderer import PostCardRenderer, SearchCandidateRenderer
@@ -72,6 +73,17 @@ SEARCH_PLATFORM_BY_COMMAND = {
     for command, platform_name in SEARCH_COMMANDS.items()
     for alias in (command, command.lower())
 }
+
+
+def _search_error_message(platform: str, page: int, exc: Exception) -> str:
+    logger.warning(
+        "Search failed for %s on page %s (%s)", platform, page, type(exc).__name__
+    )
+    if isinstance(exc, VerificationRequiredError):
+        return "平台要求安全验证，本次搜索已停止"
+    if isinstance(exc, LoginRequiredError):
+        return "平台要求登录，请联系管理员检查登录状态"
+    return "搜索请求失败，请稍后再试"
 
 
 class ParserPlugin(Star):
@@ -160,16 +172,30 @@ class ParserPlugin(Star):
             if selection.replaced:
                 return
             count = self.cfg.collection.search_count
-            results = await self.service.search_with_fallback(
-                search_term,
-                platform_name=platform_name,
-                count=count,
-            )
+            if platform_name:
+                try:
+                    results = await self.service.search(
+                        platform_name, search_term, count=count
+                    )
+                except Exception as exc:
+                    if not selection.replaced:
+                        message = _search_error_message(platform_name, 1, exc)
+                        yield event.plain_result(message)
+                        await selection.recall()
+                    return
+            else:
+                results = await self.service.search_with_fallback(
+                    search_term, platform_name="", count=count
+                )
             if selection.replaced:
                 return
             results = results[:count]
             if not results:
-                yield event.plain_result("搜索失败或没有找到相关内容")
+                yield event.plain_result(
+                    "没有找到相关内容"
+                    if platform_name
+                    else "搜索失败或没有找到相关内容"
+                )
                 await selection.recall()
                 return
 
@@ -184,12 +210,10 @@ class ParserPlugin(Star):
                     next_results = await self.service.search(
                         platform_name, search_term, page=page, count=count
                     )
-                except Exception:
-                    logger.exception("Failed to load parser search page %s", page)
+                except Exception as exc:
                     if not selection.replaced:
-                        await reply.send(
-                            reply.plain_result("这一页加载失败，可以再试一次")
-                        )
+                        message = _search_error_message(platform_name, page, exc)
+                        await reply.send(reply.plain_result(message))
                     return
                 if selection.replaced:
                     return

@@ -1,6 +1,7 @@
 """Offline regressions for Xiaoheihe community and game search."""
 
 import json
+from unittest.mock import AsyncMock, Mock
 
 import pytest
 from aiohttp import ClientConnectionError
@@ -17,6 +18,10 @@ from data.plugins.astrbot_plugin_parser.core.models import (
 )
 from data.plugins.astrbot_plugin_parser.core.parsers.xiaoheihe import XiaoheiheParser
 from data.plugins.astrbot_plugin_parser.core.service import ParserService
+from data.plugins.astrbot_plugin_parser.core.utils.selection import (
+    SearchSelectionManager,
+)
+from data.plugins.astrbot_plugin_parser.main import ParserPlugin
 
 _LOGIN = "pkey=sample; heybox_id=12345; x_xhh_tokenid=Bsample-device"
 _POST = {
@@ -360,6 +365,45 @@ async def test_search_stops_on_rejected_or_invalid_response(
     with pytest.raises(error):
         await parser.search("示例")
     http.get.assert_called_once()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("payload", "expected"),
+    [
+        ({"status": "show_captcha"}, "验证"),
+        ({"status": "login"}, "登录"),
+        ({"status": "failed-private-marker"}, "请求失败"),
+        (_page(), "没有找到相关内容"),
+    ],
+)
+async def test_signed_in_chat_distinguishes_rejection_from_empty_results(
+    make_parser, http, response, payload, expected, caplog
+):
+    parser = make_parser(XiaoheiheParser, cookies=_LOGIN)
+    plugin = ParserPlugin.__new__(ParserPlugin)
+    plugin.cfg = parser.cfg
+    plugin.service = ParserService(parser.cfg)
+    plugin.service._parsers[parser.platform.name] = parser
+    plugin.search_selections = SearchSelectionManager(AsyncMock())
+    event = Mock(
+        get_message_str=Mock(return_value="小黑盒搜索 GTA"),
+        plain_result=Mock(side_effect=lambda text: text),
+    )
+    http.get.side_effect = [response(payload)]
+
+    (message,) = [result async for result in plugin.search_items(event, "GTA")]
+
+    assert expected in message
+    assert "失败或" not in message and "private-marker" not in message
+    assert "private-marker" not in caplog.text and _LOGIN not in caplog.text
+    http.get.assert_called_once()
+    request = http.get.call_args.kwargs
+    assert request["params"]["q"] == "GTA"
+    assert request["params"]["heybox_id"] == "12345"
+    assert request["params"]["device_id"] == "sample-device"
+    assert request["headers"]["cookie"] == _LOGIN
+    http.post.assert_not_called()
 
 
 @pytest.mark.asyncio

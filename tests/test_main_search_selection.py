@@ -13,6 +13,7 @@ from astrbot.core.star.register.star_handler import get_handler_full_name
 from astrbot.core.star.star_handler import star_handlers_registry
 from astrbot.core.utils.session_waiter import FILTERS, USER_SESSIONS, SessionWaiter
 from data.plugins.astrbot_plugin_parser import main as parser_main
+from data.plugins.astrbot_plugin_parser.core.exception import VerificationRequiredError
 from data.plugins.astrbot_plugin_parser.core.models import (
     Author,
     ImageContent,
@@ -201,6 +202,27 @@ async def test_page_reply_keeps_search_platform_and_selects_from_the_new_page(
 
 
 @pytest.mark.asyncio
+async def test_page_verification_preserves_previous_candidates(chat_search):
+    plugin, candidate, _ = chat_search
+    plugin.service.search = AsyncMock(side_effect=VerificationRequiredError("private"))
+    page_reply = make_event("页2")
+    page_reply.send = AsyncMock()
+
+    async with asyncio.TaskGroup() as tasks:
+        command = tasks.create_task(search(plugin, make_event("找片 GTA"), "GTA"))
+        session_id = await wait_for_registration(page_reply)
+        await SessionWaiter.trigger(session_id, page_reply)
+        await SessionWaiter.trigger(session_id, make_event("1"))
+        assert await command == []
+
+    page_reply.send.assert_awaited_once()
+    message = page_reply.send.await_args.args[0].get_plain_text()
+    assert "验证" in message and "private" not in message
+    plugin.service.search.assert_awaited_once_with("bilibili", "GTA", page=2, count=10)
+    plugin.service.parse_search_result.assert_awaited_once_with(candidate)
+
+
+@pytest.mark.asyncio
 async def test_numbered_selection_expires_without_recalling_menu(chat_search):
     plugin, _, recall = chat_search
     reply = make_event("1")
@@ -244,7 +266,7 @@ async def test_search_alias_replaces_the_numbered_selection(
 ):
     plugin, candidate, recall = chat_search
     candidate.platform = Platform(platform_name, alias.removesuffix("搜索"))
-    plugin.service.search_with_fallback.side_effect = [[candidate], []]
+    plugin.service.search = AsyncMock(return_value=[])
     handler_name = get_handler_full_name(plugin.search_items)
     (command_filter,) = star_handlers_registry.get_handler_by_full_name(
         handler_name
@@ -266,8 +288,9 @@ async def test_search_alias_replaces_the_numbered_selection(
             assert await first == []
 
     assert session_id not in USER_SESSIONS
-    plugin.service.search_with_fallback.assert_awaited_with(
-        "多词 关键词", platform_name=platform_name, count=10
+    plugin.service.search_with_fallback.assert_awaited_once()
+    plugin.service.search.assert_awaited_once_with(
+        platform_name, "多词 关键词", count=10
     )
     recall.assert_awaited_once_with(original, "menu")
 
