@@ -5,7 +5,6 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock, call
 
 import pytest
-
 from astrbot.core.platform.astr_message_event import AstrMessageEvent
 from astrbot.core.platform.astrbot_message import AstrBotMessage, MessageMember
 from astrbot.core.platform.message_type import MessageType
@@ -229,6 +228,7 @@ async def test_numbered_selection_expires_without_recalling_menu(chat_search):
         ("B站搜索", "bilibili"),
         ("b站搜索", "bilibili"),
         ("老福特搜索", "lofter"),
+        ("小红书搜索", "xiaohongshu"),
         ("贴吧搜索", "tieba"),
         ("YouTube搜索", "youtube"),
         ("youtube搜索", "youtube"),

@@ -67,6 +67,10 @@ class XhshowRequestSigner:
 
         self._client: Any = Xhshow()
 
+    def get_search_id(self) -> str:
+        """生成小红书笔记搜索请求所需的标识。"""
+        return self._client.get_search_id()
+
     def sign(
         self,
         method: str,
