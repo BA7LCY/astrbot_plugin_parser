@@ -17,6 +17,8 @@ from astrbot.core.utils.astrbot_path import (
     get_astrbot_temp_path,
 )
 
+from .constants import COOKIE_FILE_SUFFIX, COOKIE_SESSION_FILE_SUFFIX
+
 
 class ConfigNode:
     _SCHEMA_CACHE: dict[type, dict[str, type]] = {}
@@ -112,12 +114,7 @@ class ParserItem(ConfigNode):
     use_original_image: bool | None
     video_codec_list: list | None
     video_quality: str | None
-    video_codec: str | None
-    video_format: str | None
     block_pcdn: bool | None
-    metube_url: str | None
-    wait_timeout: int | None
-    delete_after_fetch: bool | None
     nsfw: str | None
     api_id: str | int | None
     api_hash: str | None
@@ -139,7 +136,6 @@ class ParserConfig(ConfigNodeContainer):
     github: ParserItem
     instagram: ParserItem
     kuaishou: ParserItem
-    metube: ParserItem
     miyoushe: ParserItem
     nga: ParserItem
     pixiv: ParserItem
@@ -274,7 +270,21 @@ class PluginConfig(ConfigNode):
         self.logo_dir = self.plugin_dir / "views" / "parser" / "logos"
         self.astrbot_logo_path = self.resource_dir / "astrbot-logo.svg"
         self.font_path = self.resource_dir / "HYSongYunLangHeiW-1.ttf"
+        self._remove_legacy_metube_config()
         self.parser = ParserConfig(self.parsers_template)
+
+    def _remove_legacy_metube_config(self) -> None:
+        parser_entries = [
+            item
+            for item in self.parsers_template
+            if (item.get("__template_key") or item.get("template")) != "metube"
+        ]
+        if len(parser_entries) != len(self.parsers_template):
+            self.parsers_template = parser_entries
+            try:
+                self.save_config()
+            except OSError:
+                logger.warning("Failed to save configuration after removing MeTube")
 
     def get_cookies(self, platform: str) -> str:
         """Read the configured credentials for a platform"""
@@ -294,6 +304,12 @@ class PluginConfig(ConfigNode):
         except OSError:
             item.cookies = previous
             raise
+        if (previous or "") != cookies:
+            for suffix in (COOKIE_FILE_SUFFIX, COOKIE_SESSION_FILE_SUFFIX):
+                try:
+                    (self.cookie_dir / f"{platform}{suffix}").unlink(missing_ok=True)
+                except OSError:
+                    logger.warning("Could not remove a saved %s cookie file", platform)
         return True
 
     def add_blacklist(self, umo: str):
