@@ -46,7 +46,9 @@ WebUI 按抖音返回的游标续载一级评论。聊天和 WebUI 显示「作�
 
 笔记的点赞、收藏和分享量支持带千位分隔符的整数以及 `K`、`M`、`B`、`万`、`亿` 缩写。缩写按平台显示值换算为整数，原始字符串按 `Post` 字段名存入 `Post.approximate_counts`。`999+` 等下限计数只保留原始字符串，供信息卡和 WebUI 按平台原样展示。
 
-实现见 [xiaohongshu/](core/parsers/xiaohongshu/)。测试见 [解析](tests/parsers/xiaohongshu/test_parser.py)、[登录](tests/parsers/xiaohongshu/test_login.py)。
+在「平台管理」登录小红书后，发送 `小红书搜索 <关键词>`，或在 WebUI 选择小红书，搜索图文和视频笔记。搜索按页请求，只展示笔记，不包含用户和推荐词。选中后再读取正文和媒体。登录态失效时请重新登录；平台要求额外验证时，请先在官网完成验证。
+
+实现见 [xiaohongshu/](core/parsers/xiaohongshu/)。测试见 [解析](tests/parsers/xiaohongshu/test_parser.py)、[登录](tests/parsers/xiaohongshu/test_login.py)、[搜索](tests/parsers/xiaohongshu/test_search.py)。
 
 ## 小黑盒
 

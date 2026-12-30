@@ -40,6 +40,7 @@ from .core.web_controller import WebController
 SEARCH_COMMANDS = {
     "B站搜索": "bilibili",
     "抖音搜索": "douyin",
+    "小红书搜索": "xiaohongshu",
     "A站搜索": "acfun",
     "快手搜索": "kuaishou",
     "微博搜索": "weibo",
